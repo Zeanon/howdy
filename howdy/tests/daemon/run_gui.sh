@@ -84,7 +84,8 @@ EOF
 	chmod +x "$1/install.sh"
 }
 make_install_script "$DLIB_DATA_DIR" "ln -sf '$REAL_DLIB_DIR'/*.dat '$DLIB_DATA_DIR'/"
-make_install_script "$OPENVINO_DATA_DIR" "ln -sf '$REAL_OPENVINO_DIR'/*.xml '$REAL_OPENVINO_DIR'/*.bin '$OPENVINO_DATA_DIR'/ 2> /dev/null || true"
+make_install_script "$OPENVINO_DATA_DIR" "ln -sf '$REAL_OPENVINO_DIR'/*.xml '$REAL_OPENVINO_DIR'/*.bin '$OPENVINO_DATA_DIR'/ 2> /dev/null || true
+[ -z \"\$FAKE_NO_DAMO\" ] || rm -f '$OPENVINO_DATA_DIR'/damo-flir.xml"
 chmod +x "$T/bin/howdy" "$T/bin/config-helper" "$T/bin/pkexec"
 export PATH="$T/bin:$PATH"
 
@@ -219,7 +220,16 @@ expect_contains "no camera" "$output" "error: No webcams found on system"
 run "$T/gui_test" onboarding --v4l-dir "$T/does-not-exist" "${HELPER[@]}"
 expect_contains "no camera directory" "$output" "error: No webcams found on system"
 
+echo "--- onboarding, without OpenVINO"
+rm -f "$OPENVINO_DATA_DIR"/*.xml "$OPENVINO_DATA_DIR"/*.bin
+run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}"
+expect_contains "nothing is downloaded for it" "$output" "openvino output: OpenVINO is not enabled"
+expect_missing "its script is not run" "$(cat "$FAKE_LOG")" "cd '$OPENVINO_DATA_DIR'"
+expect_contains "the wizard goes on" "$output" "slide: 7"
+link_data_files
+
 echo "--- onboarding, the data files are downloaded"
+export TEST_USE_OPENVINO=1
 rm -f "$DLIB_DATA_DIR"/*.dat "$OPENVINO_DATA_DIR"/*.xml "$OPENVINO_DATA_DIR"/*.bin
 run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}"
 calls="$(cat "$FAKE_LOG")"
@@ -228,6 +238,10 @@ expect_contains "OpenVINO files are downloaded as root" "$calls" "pkexec /bin/sh
 expect_contains "the downloads end" "$output" "download output: Done!"
 expect_contains "the wizard goes on with the downloaded data" "$output" "slide: 7"
 expect_missing "no errors" "$output" "error:"
+rm -f "$OPENVINO_DATA_DIR"/*.xml "$OPENVINO_DATA_DIR"/*.bin
+FAKE_NO_DAMO=1 run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}"
+expect_contains "a model that could not be made is said" "$output" "openvino output: damo-flir.xml is missing"
+expect_contains "the wizard goes on all the same" "$output" "slide: 7"
 rm -f "$DLIB_DATA_DIR"/*.dat "$OPENVINO_DATA_DIR"/*.xml "$OPENVINO_DATA_DIR"/*.bin
 FAKE_DOWNLOAD_FAIL=1 run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}"
 expect_contains "a failed download is reported" "$output" "error: Error while downloading datafiles | Downloading model 1"
@@ -236,6 +250,7 @@ run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}" --certai
 expect_contains "existing dlib files are not downloaded again" "$output" "DLib datafiles have already been downloaded!"
 expect_contains "existing OpenVINO files are not downloaded again" "$output" "OpenVINO datafiles have already been downloaded!"
 expect_missing "no download" "$(cat "$FAKE_LOG")" "install.sh"
+unset TEST_USE_OPENVINO
 
 echo "--- onboarding, failures"
 FAKE_SET=device_path run "$T/gui_test" onboarding --v4l-dir "$T/v4l-infrared" "${HELPER[@]}"

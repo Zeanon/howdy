@@ -1,5 +1,6 @@
 import os
 import re
+import configparser
 import sys
 import time
 import fcntl
@@ -129,17 +130,41 @@ class OnboardingWindow(gtk.Window):
 		)
 
 	def download_openvino_data(self):
+		# Only for the one who uses it: a build without OpenVINO can not even convert
+		# the models
+		config = configparser.ConfigParser()
+		config.read(paths_factory.config_file_path())
+		if not config.getboolean("face_authentication", "use_openvino", fallback=False):
+			self.builder.get_object("downloadoutputlabelopenvino").set_text(
+				S(
+					"OpenVINO is not enabled, there is nothing to download.\nClick Next to continue"
+				)
+			)
+			self.enable_next()
+			return
+
+		# The last file the script makes: with it all of them are there. It is only
+		# needed with the check that uses it
+		missing_text = None
+		if config.getboolean("face_authentication", "use_damo_flir", fallback=True):
+			missing_text = S(
+				"damo-flir.xml is missing, the Python package openvino is needed to make it.\nInstall it and run install.sh again, or set use_damo_flir = false.\nClick Next to continue"
+			)
 		self.download_data_files(
 			paths_factory.openvino_data_dir_path(),
-			"face-detection-adas-0001.xml",
+			"damo-flir.xml",
 			"downloadoutputlabelopenvino",
 			"downloadeventboxopenvino",
 			S(
 				"OpenVINO datafiles have already been downloaded!\nClick Next to continue"
 			),
+			missing_text,
 		)
 
-	def download_data_files(self, directory, marker, label_id, box_id, done_text):
+	def download_data_files(
+		self, directory, marker, label_id, box_id, done_text, missing_text=None
+	):
+		"""missing_text is shown if the marker file is not there after the download"""
 		label = self.builder.get_object(label_id)
 		eventbox = self.builder.get_object(box_id)
 
@@ -169,7 +194,11 @@ class OnboardingWindow(gtk.Window):
 			if status != 0:
 				self.show_error(S("Error while downloading datafiles"), " ".join(lines))
 				return
-			label.set_text(S("Done!\nClick Next to continue"))
+			# A script that ends well may have left something out
+			if missing_text and not os.path.exists(directory / marker):
+				label.set_text(missing_text)
+			else:
+				label.set_text(S("Done!\nClick Next to continue"))
 			self.enable_next()
 
 		# The data files are installed for the whole system

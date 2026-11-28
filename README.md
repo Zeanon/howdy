@@ -357,7 +357,7 @@ Open the configuration with `sudo howdy config` (or edit `/usr/local/etc/howdy/c
 - `device_path` in `[video]` to the camera from step 1
 - `dark_threshold` in `[video]` if scans are rejected as too dark. A larger value accepts darker images.
 
-You can also use the setup wizard of the configuration window: `howdy gui --force-onboarding`.
+You can also use the setup wizard of the configuration window: `howdy gui --force-onboarding`. It downloads the dlib models, and the OpenVINO models only if `use_openvino` is set (see [Enabling OpenVINO](#enabling-openvino)).
 
 ### 3. Give the daemons camera access
 

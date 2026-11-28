@@ -87,7 +87,11 @@ class Onboarding {
 	static gboolean on_scanned(gpointer data);
 	static gboolean on_window_closed(GtkWidget* widget, GdkEvent* event, gpointer data);
 
-	void download_data_files(const std::string& directory, const std::string& marker, const char* label_id, const char* box_id, const char* done_text);
+	void download_openvino_data();
+	// missing_text is shown if the marker file is not there after the download, nullptr for none
+	void download_data_files(
+		const std::string& directory, const std::string& marker, const char* label_id, const char* box_id, const char* done_text,
+		const char* missing_text = nullptr);
 	void find_cameras();
 	void show_devices(const std::vector<CameraInfo>& devices);
 	void check_infrared_emitter();

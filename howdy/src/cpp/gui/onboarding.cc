@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <INIReader.h>
 #include <linux/videodev2.h>
 #include <opencv2/core.hpp>
 
@@ -312,11 +313,7 @@ void Onboarding::go_next_slide() {
 				howdy::paths::DLIB_DATA_DIR, "shape_predictor_5_face_landmarks.dat", "downloadoutputlabel", "downloadeventbox",
 				S("DLib datafiles have already been downloaded!\nClick Next to continue"));
 			break;
-		case 2:
-			download_data_files(
-				howdy::paths::OPENVINO_DATA_DIR, "face-detection-adas-0001.xml", "downloadoutputlabelopenvino", "downloadeventboxopenvino",
-				S("OpenVINO datafiles have already been downloaded!\nClick Next to continue"));
-			break;
+		case 2: download_openvino_data(); break;
 		case 3: find_cameras(); break;
 		case 4: check_infrared_emitter(); break;
 		case 5: configure_camera(); break;
@@ -326,7 +323,29 @@ void Onboarding::go_next_slide() {
 	}
 }
 
-void Onboarding::download_data_files(const std::string& directory, const std::string& marker, const char* label_id, const char* box_id, const char* done_text) {
+void Onboarding::download_openvino_data() {
+	// Only for the one who uses it: a build without OpenVINO can not even convert the models
+	const INIReader config((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
+	if (!config.GetBoolean("face_authentication", "use_openvino", false)) {
+		set_label(widget("downloadoutputlabelopenvino"), S("OpenVINO is not enabled, there is nothing to download.\nClick Next to continue"));
+		make_terminal(widget("downloadeventboxopenvino"));
+		enable_next();
+		return;
+	}
+
+	// The last file the script makes: with it all of them are there. It is only needed with the check
+	// that uses it
+	const char* missing_text =
+		config.GetBoolean("face_authentication", "use_damo_flir", true)
+			? S("damo-flir.xml is missing, the Python package openvino is needed to make it.\nInstall it and run install.sh again, or set use_damo_flir = false.\nClick Next to continue")
+			: nullptr;
+	download_data_files(
+		howdy::paths::OPENVINO_DATA_DIR, "damo-flir.xml", "downloadoutputlabelopenvino", "downloadeventboxopenvino",
+		S("OpenVINO datafiles have already been downloaded!\nClick Next to continue"), missing_text);
+}
+
+void Onboarding::download_data_files(
+	const std::string& directory, const std::string& marker, const char* label_id, const char* box_id, const char* done_text, const char* missing_text) {
 	GtkWidget* label = widget(label_id);
 	make_terminal(widget(box_id));
 
@@ -355,7 +374,7 @@ void Onboarding::download_data_files(const std::string& directory, const std::st
 			}
 			set_label(label, text);
 		},
-		[this, alive, label](int exit_code) {
+		[this, alive, label, file = std::filesystem::path(directory) / marker, missing_text](int exit_code) {
 			if (!*alive) {
 				return;
 			}
@@ -367,7 +386,9 @@ void Onboarding::download_data_files(const std::string& directory, const std::st
 				show_error(S("Error while downloading datafiles"), text);
 				return;
 			}
-			set_label(label, S("Done!\nClick Next to continue"));
+			// A script that ends well may have left something out
+			const bool missing = missing_text != nullptr && !std::filesystem::exists(file);
+			set_label(label, missing ? missing_text : S("Done!\nClick Next to continue"));
 			enable_next();
 		});
 }

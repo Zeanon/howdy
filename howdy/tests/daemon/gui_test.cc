@@ -53,6 +53,9 @@ void set_mode(const char* mode) {
 void write_config(const std::string& device, const char* plugin = "ffmpeg") {
 	std::ofstream config(std::string(howdy::paths::CONFIG_DIR) + "/config.ini");
 	config << "[video]\ndevice_path = " << device << "\nrecording_plugin = " << plugin << "\ndevice_format = mov\n";
+	if (std::getenv("TEST_USE_OPENVINO") != nullptr) {
+		config << "[face_authentication]\nuse_openvino = true\n";
+	}
 }
 
 std::string env(const char* name) {
