@@ -914,6 +914,16 @@ chmod 644 "$T/etc/config.ini"
 run_pam
 expect "a name after a space on the whitelist: the face authenticates" "$(result_of)" 0
 
+echo "--- a config file that is being saved"
+: > "$T/etc/config.ini"
+run_pam
+expect "an empty file: the module is skipped" "$(result_of)" 6
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/saved.ini" "core.blacklist=$USER_NAME"
+: > "$T/etc/config.ini"
+(sleep 0.15 && cat "$T/saved.ini" > "$T/etc/config.ini") &
+run_pam
+wait $!
+expect "a file that is written meanwhile: its blacklist counts" "$(result_of) $(grep -c '^MSG' <<< "$OUT" || true)" "6 0"
 cp "$T/config.ini.lists" "$T/etc/config.ini"
 chmod 644 "$T/etc/config.ini"
 

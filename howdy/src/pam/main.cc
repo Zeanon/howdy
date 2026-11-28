@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <thread>
 
 #define S(msg) translate(msg)
 
@@ -68,6 +69,11 @@ static const auto DEFAULT_ENTER_TIMEOUT = std::chrono::duration<int, std::chrono
 // The most presses of Enter, also for "-1": a prompt that does not have the focus never ends, and every press goes
 // to the window that has it
 static constexpr unsigned int MAX_ENTER_TRIES = 20;
+// A config file that was changed this many seconds ago may still be written
+static constexpr time_t CONFIG_RECENT_SECONDS = 2;
+// How long it must stay the same then, and how often that is waited for
+static const auto CONFIG_SETTLE_TIME = std::chrono::milliseconds(50);
+static constexpr int CONFIG_ATTEMPTS = 10;
 
 /**
  * A message with a name in it: the text is translated before the name is put in, the translation has the
@@ -102,7 +108,8 @@ inline bool is_removed_face_option(const std::string& arg) {
 
 // The configuration decides whether and how Howdy authenticates, so it is only used if nobody
 // but root can change it. The checks run on the opened file, so it can not be swapped in between.
-inline std::optional<std::string> read_trusted_config(const char* path) {
+// `modified` is when the file was changed the last time.
+inline std::optional<std::string> read_trusted_config(const char* path, time_t& modified) {
 	const int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
 		howdy_log(LOG_ERR, "Failed to open the configuration file %s: %s", path, strerror(errno));
@@ -116,6 +123,7 @@ inline std::optional<std::string> read_trusted_config(const char* path) {
 	} else if (info.st_uid != 0 || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
 		howdy_log(LOG_ERR, "Ignoring the configuration file %s: it must belong to root and must not be writable by others", path);
 	} else {
+		modified = info.st_mtime;
 		std::string data;
 		std::array<char, 4096> buffer{};
 		ssize_t count = 0;
@@ -130,6 +138,31 @@ inline std::optional<std::string> read_trusted_config(const char* path) {
 	}
 	close(fd);
 	return content;
+}
+
+// The configuration once it is there as a whole: an editor that writes it in place leaves it empty or
+// half written for a moment, and that the module is disabled or who may use it would be overlooked. A
+// file that was just changed has to stay the same for a while. std::nullopt if it can not be used,
+// empty if it is empty or does not stop changing.
+inline std::optional<std::string> read_settled_config(const char* path) {
+	time_t modified = 0;
+	auto content = read_trusted_config(path, modified);
+	for (int attempt = 0; attempt < CONFIG_ATTEMPTS; ++attempt) {
+		if (!content.has_value()) {
+			return std::nullopt;
+		}
+		const time_t age = time(nullptr) - modified;
+		if (!content->empty() && (age >= CONFIG_RECENT_SECONDS || age <= -CONFIG_RECENT_SECONDS)) {
+			return content;
+		}
+		std::this_thread::sleep_for(CONFIG_SETTLE_TIME);
+		auto again = read_trusted_config(path, modified);
+		if (again.has_value() && !again->empty() && again == content) {
+			return again;
+		}
+		content = std::move(again);
+	}
+	return std::string();
 }
 
 // The controlling terminal of the program, if it runs at one, also when its input comes from somewhere else, as in
@@ -209,9 +242,13 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 */
 	int run(pam_handle_t* pamh, int flags, int argc, const char** argv, bool ask_auth_tok) { // NOLINT(readability-function-cognitive-complexity)
 
-		const auto config_content = read_trusted_config(CONFIG_FILE_PATH);
+		const auto config_content = read_settled_config(CONFIG_FILE_PATH);
 		if (!config_content.has_value()) {
 			return PAM_SYSTEM_ERR;
+		}
+		if (config_content->empty()) {
+			howdy_log(LOG_ERR, "Skipped authentication, the configuration file is empty or still being written");
+			return PAM_IGNORE;
 		}
 		const INIReader config(config_content->data(), config_content->size());
 
