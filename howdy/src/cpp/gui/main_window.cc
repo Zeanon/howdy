@@ -384,7 +384,8 @@ void MainWindow::ask_to_rename_model() {
 	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
 
 	GtkWidget* entry = gtk_entry_new();
-	gtk_entry_set_max_length(GTK_ENTRY(entry), 24);
+	// A longer name, given on the command line, is not cut by opening the dialog
+	gtk_entry_set_max_length(GTK_ENTRY(entry), static_cast<gint>(std::max<glong>(24, g_utf8_strlen(current.c_str(), -1))));
 	gtk_entry_set_text(GTK_ENTRY(entry), current.c_str());
 	// Enter in the field confirms the dialog
 	g_signal_connect(
@@ -517,7 +518,13 @@ void MainWindow::add_model(const std::string& name, std::function<void()> done) 
 	// The face is captured and the model saved from here: the dialog that guides
 	// the user belongs to this window, and the model is saved over the connection
 	// that is kept open, so polkit asks for a password once for a while.
-	const std::string label = name.empty() ? next_model_name() : name;
+	// The list is comma separated for machines
+	std::string label = name;
+	std::erase(label, ',');
+	label = trim(label);
+	if (label.empty()) {
+		label = next_model_name();
+	}
 
 	set_busy(true);
 	const auto alive = alive_;

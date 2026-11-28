@@ -228,7 +228,8 @@ def on_model_rename(self, widget=None):
 
 	# Create the input field with the current name
 	entry = gtk.Entry()
-	entry.set_max_length(24)
+	# A longer name, given on the command line, is not cut by opening the dialog
+	entry.set_max_length(max(24, len(current)))
 	entry.set_text(current)
 	entry.connect("activate", lambda _: dialog.response(gtk.ResponseType.OK))
 
