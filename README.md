@@ -97,9 +97,16 @@ The package holds the C++ implementation without OpenVINO and without the [encry
 
 #### Arch Linux
 
-Install the `howdy` package from the AUR. For AUR installation instructions, take a look at this [wiki page](https://wiki.archlinux.org/index.php/Arch_User_Repository#Installing_packages).
+Build the package from the source and install it:
 
-You will need to do some additional configuration steps. Please read the [ArchWiki entry](https://wiki.archlinux.org/index.php/Howdy) for more information.
+```
+cd howdy/archlinux/howdy
+makepkg -si
+```
+
+Dependencies that are not in the official repositories (check `dlib`) have to be installed from the AUR first, `makepkg` does not fetch them. The package holds what the Debian package holds: the C++ implementation without OpenVINO and without the [encryption of the face models](#encrypting-the-face-models). The PAM configuration is not changed, the messages of the installation say what is left to do. The package has not been tried on Arch Linux yet.
+
+The `howdy` package of the AUR holds the upstream project, not this one.
 
 #### Fedora
 

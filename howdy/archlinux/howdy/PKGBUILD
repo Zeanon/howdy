@@ -1,55 +1,75 @@
-# Maintainer: Frank Tackitt <frank@tackitt.net>
 # Maintainer: boltgolt <boltgolt@gmail.com>
-# Co-Maintainer: Raymo111 <hi@raymond.li>
-# Contributor: Kelley McChesney <kelley@kelleymcchesney.us>
+#
+# Builds the sources of the repository this file lies in, not a release: run
+# "makepkg -si" in this directory. It holds what the Debian package holds, see
+# debian/rules: the C++ implementation without OpenVINO and without the
+# encryption of the face models.
 
 pkgname=howdy
-pkgver=2.6.1
+pkgver=3.0.3
 pkgrel=1
-pkgdesc="Windows Hello for Linux"
-arch=('x86_64')
+pkgdesc="Windows Hello style face authentication for Linux"
+arch=('x86_64' 'aarch64')
 url="https://github.com/boltgolt/howdy"
 license=('MIT')
 depends=(
+	'blas'
+	'bzip2'
+	'curl'
+	'dbus'
+	'dlib'
+	'gtk3'
+	'lapack'
+	'libevdev'
+	'libinih'
 	'opencv'
-	'hdf5'
-	'pam-python'
-	'python3'
-	'python-dlib'
-	'python-numpy'
-	'python-opencv'
+	'openssl'
+	'pam'
+	'polkit'
+	'systemd-libs'
 )
 makedepends=(
-	'cmake'
-	'pkgfile'
+	'gettext'
+	'meson'
+	'nlohmann-json'
+	'pkgconf'
+	'python'
+	'systemd'
+)
+optdepends=(
+	'fprintd: fingerprint authentication next to the face'
+	'v4l-utils: find the infrared camera'
 )
 backup=('etc/howdy/config.ini')
-source=(
-	"$pkgname-$pkgver.tar.gz::https://github.com/boltgolt/howdy/archive/v${pkgver}.tar.gz"
-	"https://github.com/davisking/dlib-models/raw/master/dlib_face_recognition_resnet_model_v1.dat.bz2"
-	"https://github.com/davisking/dlib-models/raw/master/mmod_human_face_detector.dat.bz2"
-	"https://github.com/davisking/dlib-models/raw/master/shape_predictor_5_face_landmarks.dat.bz2"
-)
-sha256sums=('f3f48599f78fd82b049539fcfc34de25c9435cad732697bdda94e85352964794'
-            'abb1f61041e434465855ce81c2bd546e830d28bcbed8d27ffbe5bb408b11553a'
-            'db9e9e40f092c118d5eb3e643935b216838170793559515541c56a2b50d9fc84'
-            '6e787bbebf5c9efdb793f6cd1f023230c4413306605f24f299f12869f95aa472')
+install=howdy.install
+# The sources are the repository itself
+source=()
+
+build() {
+	# --sysconfdir and --localstatedir as the distribution has them
+	meson setup "$srcdir/build" "$startdir/../../.." \
+		--prefix=/usr \
+		--libdir=lib \
+		--sysconfdir=/etc \
+		--localstatedir=/var \
+		--buildtype=release \
+		-Dpam_dir=/usr/lib/security \
+		-Dpython_path=/usr/bin/python3 \
+		-Dinstall_pam_config=false \
+		-Dmodels_key_file= \
+		-Dopenvino=disabled
+	meson compile -C "$srcdir/build"
+}
 
 package() {
-	# Installing the proper license files and the rest of howdy
-	cd howdy-$pkgver
-	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-	mkdir -p "$pkgdir/usr/etc/howdy"
-	mkdir -p "$pkgdir/etc/howdy"
-	cp -r src/* "$pkgdir/usr/etc/howdy"
-	cp -r src/config.ini "$pkgdir/etc/howdy"
-	cp "${srcdir}/dlib_face_recognition_resnet_model_v1.dat" "$pkgdir/usr/etc/howdy/dlib-data/"
-	cp "${srcdir}/mmod_human_face_detector.dat" "$pkgdir/usr/etc/howdy/dlib-data/"
-	cp "${srcdir}/shape_predictor_5_face_landmarks.dat" "$pkgdir/usr/etc/howdy/dlib-data/"
-	chmod 600 -R "$pkgdir/usr/etc/howdy"
-	mkdir -p "$pkgdir/usr/bin"
-	ln -s /etc/howdy/cli.py "$pkgdir/usr/bin/howdy"
-	chmod +x "$pkgdir/etc/howdy/cli.py"
-	mkdir -p "$pkgdir/usr/share/bash-completion/completions"
-	cp autocomplete/howdy "$pkgdir/usr/share/bash-completion/completions/howdy"
+	meson install -C "$srcdir/build" --destdir "$pkgdir"
+
+	# /lib is a link to /usr/lib, a package must not have it as a directory
+	if [ -d "$pkgdir/lib" ]; then
+		mkdir -p "$pkgdir/usr/lib"
+		cp -a "$pkgdir/lib/." "$pkgdir/usr/lib/"
+		rm -rf "$pkgdir/lib"
+	fi
+
+	install -Dm644 "$startdir/../../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

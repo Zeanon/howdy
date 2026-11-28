@@ -1,0 +1,33 @@
+post_install() {
+	echo "Howdy needs the dlib models, download them with:"
+	echo "    sudo /usr/share/howdy/dlib-models/install.sh"
+	echo "Then start the authentication service and set up your camera:"
+	echo "    sudo systemctl enable --now howdy-authentication.service"
+	echo "    sudo howdy config"
+	echo "    systemctl --user enable --now howdy-auth-popup.service"
+	echo "The PAM configuration is not changed. To use Howdy for sudo, for example, add"
+	echo "this line at the top of /etc/pam.d/sudo and keep a root shell open until it works:"
+	echo "    auth sufficient pam_howdy.so"
+}
+
+# The services that run are still the old programs. Nothing is started that did not run,
+# the management daemon is started by D-Bus again at the next call.
+post_upgrade() {
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+		systemctl try-restart howdy-authentication.service || true
+		systemctl stop howdy-management.service || true
+	fi
+	echo "The popup service of a user who is logged in is the old one until the next login,"
+	echo "or until: systemctl --user try-restart howdy-auth-popup.service"
+}
+
+pre_remove() {
+	systemctl disable --now howdy-authentication.service 2> /dev/null || true
+	echo "Remove the lines with pam_howdy.so from the files in /etc/pam.d."
+}
+
+post_remove() {
+	echo "The face models, snapshots and downloaded models stay, delete them with:"
+	echo "    sudo rm -rf /var/lib/howdy /var/log/howdy /var/cache/howdy /usr/share/howdy"
+}
