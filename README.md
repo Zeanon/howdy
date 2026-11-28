@@ -360,6 +360,12 @@ The authentication daemon runs sandboxed. Copy the contents of `additional/howdy
 sudo systemctl edit howdy-authentication.service
 ```
 
+Unlike `config.ini`, changes of the service only count after a restart:
+
+```
+sudo systemctl restart howdy-authentication.service
+```
+
 If you want to use polkit prompts (e.g. for the lock screen on some desktops), also add `additional/polkit-service.override` to the polkit agent helper:
 
 ```
@@ -435,7 +441,7 @@ The format is `type timeout (failsafe | faildeadly) [option=value ...]`. The tim
 
 Both daemons implement the stamps. A stamp that can't run (no camera, no keyboard) denies the authentication. So does a line that is not valid or names no stamp, an argument without `=` (also a comment behind a rule), an option the stamp does not have and a value that is no number where one is needed; no stamp runs then. A cancelled authentication stops the running stamp right away. The texts are shown in the authentication popup, so enable `show_auth_popup` to see them.
 
-The C++ `hotkey` stamp reads the keyboards in `/dev/input` through evdev, the daemon needs access to them. Uncomment the `SupplementaryGroups` and `DeviceAllow` lines for input devices in the service override from the setup step. Keys are named like the Linux key codes (`a`, `f5`, `space`, `esc`, ...), with `ctrl`, `shift`, `alt` and `windows` as modifiers, e.g. `ctrl+alt+x`.
+The C++ `hotkey` stamp reads the keyboards in `/dev/input` through evdev, the daemon needs access to them. Uncomment the `SupplementaryGroups` and `DeviceAllow` lines for input devices in the service override from the setup step and restart the service. Keys are named like the Linux key codes (`a`, `f5`, `space`, `esc`, ...), with `ctrl`, `shift`, `alt` and `windows` as modifiers, e.g. `ctrl+alt+x`.
 
 ### Camera rotation
 
