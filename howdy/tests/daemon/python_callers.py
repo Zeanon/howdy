@@ -1597,7 +1597,11 @@ capture_module.VideoCapture = lambda _: types.SimpleNamespace(
 )
 snapshot.generate = lambda frames, lines: written.extend(lines) or "file"
 paths_factory.config_file_path = lambda: snapshot_config
+# The command asks for root before anything else
+real_geteuid, os.geteuid = os.geteuid, lambda: 0
 from howdy.cli import snap  # noqa: E402,F401
+
+os.geteuid = real_geteuid
 
 capture_module.VideoCapture, snapshot.generate, paths_factory.config_file_path = (
 	originals

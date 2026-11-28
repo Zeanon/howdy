@@ -14,7 +14,10 @@
 
 namespace howdy::cli {
 
-int run_snapshot(const Options& /*options*/) {
+int run_snapshot(const Options& /*options*/, const std::vector<std::string>& original_arguments) {
+	// The snapshots are saved where only root can write, say so before the camera is used
+	require_root(original_arguments);
+
 	const Config config((std::filesystem::path(paths::CONFIG_DIR) / "config.ini").string());
 
 	// Start video capture

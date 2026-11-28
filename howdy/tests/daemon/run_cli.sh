@@ -431,6 +431,10 @@ expect_contains "config with an editor that is not installed" "$output" "Could n
 echo "--- cli, snapshot"
 write_config "$T/still.mp4"
 run "$HOWDY" snapshot
+expect "snapshot without root, exit code" "$code" 1
+expect_contains "snapshot needs root" "$output" "sudo howdy snapshot"
+expect_missing "and does not touch the camera" "$output" "Generated snapshot"
+run as_root "$HOWDY" snapshot
 expect_contains "snapshot" "$output" "Generated snapshot saved as"
 SNAPSHOT="$(tail -1 <<< "$output")"
 expect "snapshot file mode" "$(stat -c %a "$SNAPSHOT")" 600
@@ -438,7 +442,7 @@ expect "snapshot directory mode" "$(stat -c %a "$(dirname "$SNAPSHOT")")" 700
 # 4 frames next to each other, 4 lines of text below
 expect "snapshot size" "$("$HOWDY_PYTHON" -I -c "import cv2; print(cv2.imread('$SNAPSHOT').shape[:2])")" "(600, 1440)"
 write_config /dev/does-not-exist
-run "$HOWDY" snapshot
+run as_root "$HOWDY" snapshot
 expect "snapshot without camera, exit code" "$code" 13
 expect_contains "snapshot without camera" "$output" "Howdy could not find a camera device"
 write_config "$T/still.mp4"

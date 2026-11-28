@@ -202,7 +202,7 @@ int dispatch(const Options& options, const std::vector<std::string>& original_ar
 		return run_set(options, original_arguments);
 	}
 	if (options.command == "snapshot") {
-		return run_snapshot(options);
+		return run_snapshot(options, original_arguments);
 	}
 	if (options.command == "test") {
 		return run_test(options, original_arguments);

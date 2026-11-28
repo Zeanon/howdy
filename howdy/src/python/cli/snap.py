@@ -1,6 +1,7 @@
 # Create a snapshot
 
 # Import required modules
+import os
 import sys
 import configparser
 
@@ -11,6 +12,12 @@ from .. import snapshot
 from .. import paths_factory
 from ..exit_codes import CompareResult
 from ..recorders.video_capture import VideoCapture, NoDeviceException
+
+# The snapshots are saved where only root can write, say so before the camera is used
+if os.geteuid() != 0:
+	print(S("Please run this command as root:\n"))
+	print("\tsudo howdy " + " ".join(sys.argv[1:]))
+	sys.exit(1)
 
 # Read the config
 config = configparser.ConfigParser()

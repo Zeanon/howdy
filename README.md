@@ -485,7 +485,7 @@ Use `howdy --help` or `man howdy` for the full list.
 | `remove` | Remove a specific model for a user. The models behind it move up, so the IDs stay without gaps |
 | `rename` | Give a model another name: `howdy rename ID NAME`. Names have at most 24 characters, also with `add`; a longer one is refused and a new one asked for (with `-y` or without a terminal the command ends) |
 | `set` | Change a config option. An option that several sections have is named `section.option`, as `howdy set fingerprint.max_tries 3` |
-| `snapshot` | Take a snapshot of your camera input |
+| `snapshot` | Take a snapshot of your camera input. Needs root: `sudo howdy snapshot` |
 | `test` | Test the camera and recognition methods. Needs root: `sudo howdy test` |
 | `version` | Print the current version number |
 

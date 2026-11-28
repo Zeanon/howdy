@@ -87,7 +87,7 @@ int run_add(const Options& options);
 int run_config(const Options& options, const std::vector<std::string>& original_arguments);
 int run_disable(const Options& options, const std::vector<std::string>& original_arguments);
 int run_set(const Options& options, const std::vector<std::string>& original_arguments);
-int run_snapshot(const Options& options);
+int run_snapshot(const Options& options, const std::vector<std::string>& original_arguments);
 int run_test(const Options& options, const std::vector<std::string>& original_arguments);
 int run_gui(const Options& options);
 
