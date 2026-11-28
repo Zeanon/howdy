@@ -368,7 +368,7 @@ class HowdyAuthenticator:
 			"face_authentication", "show_auth_popup", fallback=False
 		)
 		self.dark_threshold = self.config.getfloat(
-			"video", "dark_threshold", fallback=50.0
+			"video", "dark_threshold", fallback=60.0
 		)
 		self.gtk_stdout = self.config.getboolean("debug", "gtk_stdout", fallback=False)
 		self.rotate = self.config.getint("video", "rotate", fallback=0)
