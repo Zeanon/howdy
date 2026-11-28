@@ -62,20 +62,36 @@ int run_add(const Options& options) {
 	}
 
 	std::string label = std::string(S("Model #")) + std::to_string(models.empty() ? 0 : models.back().id + 1);
-	// Get the label from the cli arguments if provided
-	if (!options.arguments.empty()) {
+	// Get the label from the cli arguments if provided, an empty one keeps the default
+	if (!options.arguments.empty() && !trim(options.arguments[0]).empty()) {
 		label = options.arguments[0];
 	}
+	const std::string default_label = std::string(S("Model #")) + std::to_string(models.empty() ? 0 : models.back().id + 1);
 
-	// Keep the default name if we can't ask questions (-y, or no TTY / closed stdin
-	// as when the setup wizard / Settings runs add with the output captured).
-	if (options.yes || isatty(STDIN_FILENO) == 0) {
+	// Nobody can answer with -y, or without a TTY / with a closed stdin as when the setup
+	// wizard / Settings runs add with the output captured
+	const bool interactive = !options.yes && isatty(STDIN_FILENO) != 0;
+	// A name that is too long is not taken, another one has to be given
+	if (label_too_long(label)) {
+		if (!interactive) {
+			throw CliError(label_too_long_message());
+		}
+		std::cout << label_too_long_message() << '\n';
+		label = default_label;
+	}
+
+	if (!interactive) {
 		say(options, std::string(S("Using default label \"")) + label + S("\" because of -y flag"));
 	} else {
-		// Ask the user for a custom label and limit it to 24 characters
-		const std::string label_in = ask(std::string(S("Enter a label for this new model [")) + label + "]: ");
+		// Ask the user for a custom label
+		const std::string prompt = std::string(S("Enter a label for this new model [")) + label + "]: ";
+		std::string label_in = ask(prompt);
+		while (label_too_long(label_in)) {
+			std::cout << label_too_long_message() << '\n';
+			label_in = ask(prompt);
+		}
 		if (!label_in.empty()) {
-			label = truncate_characters(label_in, 24);
+			label = label_in;
 		}
 	}
 
@@ -83,6 +99,13 @@ int run_add(const Options& options) {
 	if (label.find(',') != std::string::npos) {
 		say(options, S("NOTICE: Removing illegal character \",\" from model name"));
 		std::erase(label, ',');
+		if (trim(label).empty()) {
+			label = default_label;
+		}
+	}
+	// Now, not after the recording
+	if (const char* problem = label_problem(label)) {
+		throw CliError(problem);
 	}
 
 	// Set up video_capture

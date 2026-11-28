@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstring>
@@ -10,6 +11,11 @@
 #include "util.hh"
 
 namespace howdy::cli {
+
+namespace {
+// The longest name of a model that is entered here
+constexpr std::ptrdiff_t MAX_LABEL_CHARACTERS = 24;
+} // namespace
 
 void say(const Options& options, const std::string& line) {
 	if (!options.gui) {
@@ -35,19 +41,15 @@ bool confirm(const std::string& prompt) {
 	return answer == "y";
 }
 
-// The label is limited to 24 characters, not bytes
-std::string truncate_characters(const std::string& text, std::size_t limit) {
-	std::size_t characters = 0;
-	for (std::size_t i = 0; i < text.size(); ++i) {
-		// Bytes of the form 10xxxxxx continue a character
-		if ((static_cast<unsigned char>(text[i]) & 0xC0U) != 0x80U) {
-			if (characters == limit) {
-				return text.substr(0, i);
-			}
-			++characters;
-		}
-	}
-	return text;
+bool label_too_long(const std::string& label) {
+	// Bytes of the form 10xxxxxx continue a character
+	const auto characters =
+		std::count_if(label.begin(), label.end(), [](char byte) { return byte != ',' && (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U; });
+	return characters > MAX_LABEL_CHARACTERS;
+}
+
+const char* label_too_long_message() {
+	return S("The name is longer than 24 characters, please choose a shorter one");
 }
 
 BusPtr open_system_bus() {

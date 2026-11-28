@@ -13,7 +13,8 @@ sudo or doas.
 .SH COMMANDS
 .TP
 \fBadd\fR [NAME]
-Add a new face model for a user.
+Add a new face model for a user. A name has at most 24 characters, a longer one is
+refused and a new one asked for. With \fB\-y\fR or without a terminal the command ends.
 .TP
 \fBclear\fR
 Remove all face models of a user.
@@ -40,7 +41,7 @@ List the face models of a user.
 Remove a face model of a user.
 .TP
 \fBrename\fR ID [NAME]
-Give a model another name.
+Give a model another name, limited like with \fBadd\fR.
 .TP
 \fBset\fR [SECTION.]OPTION VALUE
 Set an option of the config file. The section is needed if several have the option. Needs root.

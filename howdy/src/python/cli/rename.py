@@ -9,6 +9,7 @@ import builtins
 from ..i18n import S
 from .list import list_models
 from .auth import check_authorization
+from ..model_limits import label_too_long, label_too_long_message
 
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType
@@ -103,25 +104,42 @@ async def _run(expected_label=None, expected_time=None):
 		if found is None:
 			exit(S("No model with ID {} exists for {}").format(id, user))
 
-		# Get the new name from the cli arguments if provided, otherwise ask for it
+		# Get the new name from the cli arguments if provided, otherwise ask for it. A
+		# name that is too long is not taken, another one has to be given. The one the
+		# model has can be kept
+		interactive = not builtins.howdy_args.y and sys.stdin.isatty()
+
+		def refused(name):
+			return name != found["label"] and label_too_long(name)
+
+		label = None
 		if len(builtins.howdy_args.arguments) > 1:
 			label = builtins.howdy_args.arguments[1]
-		else:
+			if refused(label):
+				if not interactive:
+					exit(label_too_long_message())
+				print(label_too_long_message())
+				label = None
+
+		if label is None:
 			# Nobody can answer with -y, or without a TTY / with a closed stdin
-			if builtins.howdy_args.y or not sys.stdin.isatty():
+			if not interactive:
 				exit(S("Please add the new name of the model as an argument"))
-			try:
-				label = input(
-					S("Enter a new label for this model [{}]: ").format(found["label"])
-				)
-			except EOFError:
-				label = ""
+			while True:
+				try:
+					label = input(
+						S("Enter a new label for this model [{}]: ").format(
+							found["label"]
+						)
+					)
+				except EOFError:
+					label = ""
+				if not refused(label):
+					break
+				print(label_too_long_message())
 
 			if label == "":
 				label = found["label"]
-			else:
-				# The same limit as when adding a model
-				label = label[:24]
 
 		# Remove illegal characters
 		if "," in label:
@@ -129,7 +147,6 @@ async def _run(expected_label=None, expected_time=None):
 			label = label.replace(",", "")
 		if label == "":
 			exit(S("The new name of the model is empty"))
-
 		try:
 			await rename_model(
 				bus,

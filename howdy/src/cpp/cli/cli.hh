@@ -57,8 +57,12 @@ void say(const Options& options, const std::string& line);
 // Print the question and read the answer from stdin, an empty string on EOF
 std::string ask(const std::string& prompt);
 
-// The first characters of the text (not bytes), for the label of a model
-std::string truncate_characters(const std::string& text, std::size_t limit);
+// Whether the name of a model, without the commas that are removed from it, has more than the 24
+// characters (not bytes) that `howdy add` and `howdy rename` accept
+bool label_too_long(const std::string& label);
+
+// What they say to such a name
+const char* label_too_long_message();
 
 // Ask a yes/no question that defaults to no
 bool confirm(const std::string& prompt);

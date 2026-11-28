@@ -163,21 +163,34 @@ int run_rename(const Options& options) {
 		throw CliError(std::string(S("No model with ID ")) + id + " exists for " + options.user);
 	}
 
-	// Get the new name from the cli arguments if provided, otherwise ask for it
+	// Get the new name from the cli arguments if provided, otherwise ask for it. A name that is too
+	// long is not taken, another one has to be given. The one the model has can be kept
+	const bool interactive = !options.yes && isatty(STDIN_FILENO) != 0;
+	const auto refused = [&found](const std::string& name) { return name != found->label && label_too_long(name); };
 	std::string label;
-	if (options.arguments.size() > 1) {
+	bool given = options.arguments.size() > 1;
+	if (given) {
 		label = options.arguments[1];
-	} else {
-		// Nobody can answer with -y, or without a TTY / with a closed stdin
-		if (options.yes || isatty(STDIN_FILENO) == 0) {
+		if (refused(label)) {
+			if (!interactive) {
+				throw CliError(label_too_long_message());
+			}
+			std::cout << label_too_long_message() << '\n';
+			given = false;
+		}
+	}
+	if (!given) {
+		if (!interactive) {
 			throw CliError(S("Please add the new name of the model as an argument"));
 		}
-		label = ask(std::string(S("Enter a new label for this model [")) + found->label + "]: ");
+		const std::string prompt = std::string(S("Enter a new label for this model [")) + found->label + "]: ";
+		label = ask(prompt);
+		while (refused(label)) {
+			std::cout << label_too_long_message() << '\n';
+			label = ask(prompt);
+		}
 		if (label.empty()) {
 			label = found->label;
-		} else {
-			// The same limit as when adding a model
-			label = truncate_characters(label, 24);
 		}
 	}
 
@@ -189,7 +202,6 @@ int run_rename(const Options& options) {
 	if (label.empty()) {
 		throw CliError(S("The new name of the model is empty"));
 	}
-
 	try {
 		rename_model(bus.get(), options.user, found->id, found->label, found->time, label);
 	} catch (const std::exception& exc) {

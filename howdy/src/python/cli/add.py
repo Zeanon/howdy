@@ -10,7 +10,13 @@ import builtins
 import configparser
 
 from ..i18n import S
-from ..model_limits import many_models, many_models_warning
+from ..model_limits import (
+	label_problem,
+	label_too_long,
+	label_too_long_message,
+	many_models,
+	many_models_warning,
+)
 from .. import enroll_helper
 from .. import paths_factory
 from .. import enroll_capture
@@ -177,34 +183,52 @@ async def _run(dialog=None):
 		if not builtins.howdy_args.plain:
 			say(S("Adding face model for the user ") + user)
 
-		label = S("Model #") + str(encodings[-1]["id"] + 1 if encodings else 0)
+		default_label = S("Model #") + str(encodings[-1]["id"] + 1 if encodings else 0)
+		label = default_label
 		# Get the label from the cli arguments if provided, an empty one (an empty field
 		# of the settings window) keeps the default
 		if builtins.howdy_args.arguments and builtins.howdy_args.arguments[0].strip():
-			label = builtins.howdy_args.arguments[0][:24]
+			label = builtins.howdy_args.arguments[0]
 
-		# Keep the default name if we can't ask questions (-y, or no TTY / closed stdin
-		# as when the setup wizard / Settings runs add with capture_output).
-		if builtins.howdy_args.y or not sys.stdin.isatty():
+		# Nobody can answer with -y, or without a TTY / with a closed stdin as when the
+		# setup wizard / Settings runs add with capture_output
+		interactive = not builtins.howdy_args.y and sys.stdin.isatty()
+		# A name that is too long is not taken, another one has to be given
+		if label_too_long(label):
+			if not interactive:
+				exit(label_too_long_message())
+			print(label_too_long_message())
+			label = default_label
+
+		if not interactive:
 			if not builtins.howdy_args.gui:
 				say(S('Using default label "{}" because of -y flag').format(label))
 		else:
 			# Ask the user for a custom label
-			try:
-				label_in = input(
-					S("Enter a label for this new model [{}]: ").format(label)
-				)
-			except EOFError:
-				label_in = ""
+			while True:
+				try:
+					label_in = input(
+						S("Enter a label for this new model [{}]: ").format(label)
+					)
+				except EOFError:
+					label_in = ""
+				if not label_too_long(label_in):
+					break
+				print(label_too_long_message())
 
-			# Set the custom label (if any) and limit it to 24 characters
+			# Set the custom label (if any)
 			if label_in != "":
-				label = label_in[:24]
+				label = label_in
 
 		# Remove illegal characters
 		if "," in label:
 			say(S('NOTICE: Removing illegal character "," from model name'))
 			label = label.replace(",", "")
+			if not label.strip():
+				label = default_label
+		# Now, not after the recording
+		if problem := label_problem(label):
+			exit(problem)
 
 		# Prepare the metadata for insertion
 		insert_model = {"time": int(time.time()), "label": label, "data": []}

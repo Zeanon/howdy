@@ -289,6 +289,15 @@ expect "rename" "$output" "Renamed model 1"
 run "$HOWDY" list --plain
 expect "list shows the new name" "$output" "0,2023-11-14 22:13:20,first
 1,2023-11-14 22:15:00,Living room"
+TOO_LONG="The name is longer than 24 characters, please choose a shorter one"
+run "$HOWDY" rename 1 "A name with more than 24 characters"
+expect "rename with a name that is too long, exit code" "$code" 1
+expect_contains "and says so" "$output" "$TOO_LONG"
+expect_missing "to the model nothing happens" "$("$HOWDY" list --plain)" "A name with"
+# With somebody to ask: a new name until one is short enough
+run bash -c "printf 'Another name that is too long\nOffice\n' | script -qec \"'$HOWDY' rename 1 'A name with more than 24 characters'\" /dev/null"
+expect "asked until the name fits" "$(grep -c "$TOO_LONG" <<< "$output")" 2
+expect_contains "and renamed to that one" "$("$HOWDY" list --plain)" ",Office"
 run "$HOWDY" rename 1 second
 expect "rename back" "$output" "Renamed model 1"
 run "$HOWDY" rename 1 ","
@@ -427,6 +436,19 @@ write_config /dev/does-not-exist
 run "$HOWDY" snapshot
 expect "snapshot without camera, exit code" "$code" 13
 expect_contains "snapshot without camera" "$output" "Howdy could not find a camera device"
+write_config "$T/still.mp4"
+
+# A name that can not be stored is refused before the camera and the display are needed
+run "$HOWDY" add -y -- "A name with more than 24 characters"
+expect "add with a name that is too long, exit code" "$code" 1
+expect_contains "add with a name that is too long says so" "$output" "$TOO_LONG"
+run "$HOWDY" add -y -- $'a\tb'
+expect_contains "add with a control character fails before the recording" "$output" "Model label has invalid characters"
+# With somebody to ask the name is asked for again, then the camera is needed
+write_config /dev/does-not-exist
+run bash -c "printf 'Another name that is too long\\nOffice\\n' | script -qec \"'$HOWDY' add 'A name with more than 24 characters'\" /dev/null"
+expect "add asks until the name fits" "$(grep -c "$TOO_LONG" <<< "$output")" 2
+expect_contains "and goes on with that one" "$output" "Howdy could not find a camera device"
 write_config "$T/still.mp4"
 
 if [ "$HAS_XVFB" = 1 ]; then

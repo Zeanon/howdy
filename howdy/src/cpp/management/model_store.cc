@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include "model_crypto.hh"
+#include "model_limits.hh"
 #include "model_time.hh"
 #include "trusted_file.hh"
 #include "util.hh"
@@ -25,7 +26,6 @@ constexpr mode_t MODELS_DIR_MODE = 0700;
 // A user may only fill so much of the disk of root. The limits are far above
 // what howdy needs: a model has up to 13 encodings with 128 (dlib) or 256
 // (OpenVINO) values, and the label is limited to 24 characters by `howdy add`.
-constexpr std::size_t MAX_LABEL_BYTES = 256;
 constexpr std::size_t MAX_ENCODINGS_PER_MODEL = 64;
 constexpr std::size_t MAX_ENCODING_VALUES = 512;
 constexpr std::size_t MAX_MODELS_PER_USER = 64;
@@ -36,32 +36,9 @@ bool has_id(const nlohmann::json& model, std::int64_t model_id) {
 	return id != model.end() && id->is_number_integer() && id->get<std::int64_t>() == model_id;
 }
 
-// The text goes to terminals and dialogs: no control characters, which includes the C1 ones that some
-// terminals take for escape sequences (U+0080 to U+009F, in UTF-8 0xC2 0x80 to 0xC2 0x9F)
-bool has_control_characters(const std::string& text) {
-	for (std::size_t i = 0; i < text.size(); ++i) {
-		const auto byte = static_cast<unsigned char>(text[i]);
-		if (byte < 0x20 || byte == 0x7F) {
-			return true;
-		}
-		if (byte == 0xC2 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) >= 0x80 && static_cast<unsigned char>(text[i + 1]) <= 0x9F) {
-			return true;
-		}
-	}
-	return false;
-}
-
-// What a label has to be: not empty (a model without a name can not be told from the others), not too
-// long, and without control characters
 void validate_label(const std::string& label) {
-	if (label.empty()) {
-		throw std::runtime_error("Model label is empty");
-	}
-	if (label.size() > MAX_LABEL_BYTES) {
-		throw std::runtime_error("Model label is too long");
-	}
-	if (has_control_characters(label)) {
-		throw std::runtime_error("Model label has invalid characters");
+	if (const char* problem = label_problem(label)) {
+		throw std::runtime_error(problem);
 	}
 }
 
