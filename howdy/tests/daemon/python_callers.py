@@ -1140,7 +1140,9 @@ write_config("use_cnn = perhaps\n")
 check("a value that can't be read", request(), False)
 check("and the next time", request(), False)
 check(
-	"the request goes on to say so", daemon.preview("nobody-here").has_face_model, True
+	"a user without a model is told so all the same",
+	daemon.preview("nobody-here").has_face_model,
+	False,
 )
 write_config("use_cnn = true\n")
 check(

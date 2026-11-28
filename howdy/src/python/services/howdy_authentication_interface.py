@@ -94,6 +94,10 @@ def probability_to_certainty(probability):
 	return 0.5 * ((100.0 - p) / 50.0) ** 0.569323
 
 
+# The sizes of the stored encodings
+DLIB_ENCODING_SIZE = 128
+OPENVINO_ENCODING_SIZE = 256
+
 # How long the config file must stay the same before it is loaded, in seconds, and how
 # often that is waited for
 CONFIG_SETTLE_TIME = 0.05
@@ -210,28 +214,40 @@ class HowdyAuthenticator:
 		"""What is known about a request before it starts: whether the user has a face
 		model, otherwise there is nothing to look for, and whether the config file was
 		changed, the authentication has to load it then. It is the one place where the
-		file is compared. A model is also reported if that can not be said, the
-		authentication then reports what is wrong."""
-		if not self._models_lock.acquire(blocking=False):
-			# It is loaded right now, the authentication looks again
-			return Preview(True, True)
+		file is compared. With a config that is not loaded yet a model of either
+		detector counts, authenticate() looks again."""
+		locked = self._models_lock.acquire(blocking=False)
 		try:
-			text = self._config_text()
-			changed = text is not None and text != self._config_loaded
-			# The models in use may not be the ones the authentication takes
-			if changed or not self._initialized:
-				return Preview(True, changed)
+			# While it is loaded right now, the authentication looks again
+			changed = True
+			if locked:
+				text = self._config_text()
+				changed = text is not None and text != self._config_loaded
+			if locked and not changed and self._initialized:
+				sizes = [self._encoding_size()]
+			else:
+				sizes = [DLIB_ENCODING_SIZE, OPENVINO_ENCODING_SIZE]
+			return Preview(self._has_encodings(username, sizes), changed)
+		finally:
+			if locked:
+				self._models_lock.release()
+
+	def _encoding_size(self):
+		return OPENVINO_ENCODING_SIZE if self.use_openvino else DLIB_ENCODING_SIZE
+
+	@staticmethod
+	def _has_encodings(username, sizes):
+		"""Whether the user has a model with encodings of one of these sizes. True if
+		that can not be said, the authentication then reports what is wrong."""
+		try:
 			models = json.loads(
 				read_model_file(paths_factory.user_model_path(username), username)
 			)
-			encodings, _ = flatten_models(models, 256 if self.use_openvino else 128)
-			return Preview(len(encodings) > 0, False)
+			return any(len(flatten_models(models, size)[0]) > 0 for size in sizes)
 		except FileNotFoundError:
-			return Preview(False, False)
+			return False
 		except Exception:
-			return Preview(True, False)
-		finally:
-			self._models_lock.release()
+			return True
 
 	def _read_config(self, text=None):
 		self.config = configparser.ConfigParser()
@@ -500,6 +516,10 @@ class HowdyAuthenticator:
 			# Whatever changed the config, howdy set or an editor, it counts from now on
 			if not self._load_if_needed(config_changed):
 				return HowdyStatus.NotInitialized
+			# Nothing to look for, neither the popup nor the camera are needed.
+			# preview() could not say that for a config that was not loaded yet
+			if not self._has_encodings(username, [self._encoding_size()]):
+				return HowdyStatus.NoEnrolledFaces
 
 			try:
 				self._cleaned_up = False

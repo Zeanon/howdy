@@ -6,6 +6,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -49,6 +50,10 @@ const char* to_string(Status status) noexcept {
 }
 
 namespace {
+
+// The sizes of the stored encodings, see FaceBackend::encoding_size()
+constexpr std::size_t DLIB_ENCODING_SIZE = 128;
+constexpr std::size_t OPENVINO_ENCODING_SIZE = 256;
 
 // How long the config file must stay the same before it is loaded, and how often that is waited for
 constexpr auto CONFIG_SETTLE_TIME = std::chrono::milliseconds(50);
@@ -123,6 +128,19 @@ std::optional<std::pair<std::string, Config>> settled_config(const std::string& 
 		}
 	}
 	return std::nullopt;
+}
+
+// Whether the user has a model with encodings of one of these sizes. True if that can not be said,
+// the authentication then reports what is wrong.
+bool has_encodings(const std::string& username, std::initializer_list<std::size_t> sizes) {
+	try {
+		return std::ranges::any_of(sizes, [&username](std::size_t size) {
+			const auto loaded = load_user_encodings(username, size);
+			return loaded.has_value() && !loaded->empty();
+		});
+	} catch (const std::exception&) {
+		return true;
+	}
 }
 
 } // namespace
@@ -330,6 +348,12 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 		return Status::NotInitialized;
 	}
 
+	// Nothing to look for, neither the popup nor the camera are needed. preview() could not say that
+	// for a config that was not loaded yet
+	if (!has_encodings(username, {backend_->encoding_size()})) {
+		return Status::NoEnrolledFaces;
+	}
+
 	// Release the camera and close the popup, however this function is left
 	const ScopeExit cleanup_on_exit([this] { cleanup(); });
 
@@ -396,19 +420,19 @@ Preview Authenticator::preview(const std::string& username) const {
 	Preview result;
 	try {
 		const std::unique_lock<std::mutex> lock(models_mutex_, std::try_to_lock);
-		// It is loaded right now, the authentication looks again
-		if (!lock.owns_lock()) {
+		if (lock.owns_lock()) {
+			const auto text = file_text(config_path_);
+			result.config_changed = text.has_value() && text != config_text_;
+		} else {
+			// It is loaded right now, the authentication looks again
 			result.config_changed = true;
-			return result;
 		}
-		const auto text = file_text(config_path_);
-		result.config_changed = text.has_value() && text != config_text_;
-		// The models in use may not be the ones the authentication takes
-		if (result.config_changed || !backend_) {
-			return result;
+		if (lock.owns_lock() && !result.config_changed && backend_) {
+			result.has_face_model = has_encodings(username, {backend_->encoding_size()});
+		} else {
+			// Which detector the authentication takes is not known yet, a model of either one counts
+			result.has_face_model = has_encodings(username, {DLIB_ENCODING_SIZE, OPENVINO_ENCODING_SIZE});
 		}
-		const auto loaded = load_user_encodings(username, backend_->encoding_size());
-		result.has_face_model = loaded.has_value() && !loaded->empty();
 	} catch (const std::exception&) {
 		result.has_face_model = true;
 	}

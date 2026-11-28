@@ -85,7 +85,8 @@ struct RequestControl {
 // What is known about a request before it starts
 struct Preview {
 	// Whether the user has a face model, otherwise there is nothing to look for. True if that
-	// can not be said, the authentication then reports what is wrong.
+	// can not be said, the authentication then reports what is wrong. With a config that is not
+	// loaded yet a model of either detector counts, authenticate() looks again.
 	bool has_face_model = true;
 	// The config file was changed, the authentication has to load it first
 	bool config_changed = false;
