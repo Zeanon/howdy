@@ -26,6 +26,8 @@ namespace {
 
 constexpr int LOGO_WIDTH = 180;
 constexpr int LOGO_HEIGHT = 57;
+// How many snapshots of the same second get a name of their own
+constexpr int MAX_PER_SECOND = 100;
 
 std::string timestamp() {
 	const std::time_t now = std::time(nullptr);
@@ -92,8 +94,14 @@ std::filesystem::path generate_snapshot(const std::vector<cv::Mat>& frames, cons
 	}
 
 	// Create snapshot file with owner-only permissions, never overwrite one
-	const std::filesystem::path path = directory / (timestamp() + ".jpg");
-	const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	// The name is the time, with a number behind it if there is one of this second already
+	const std::string time = timestamp();
+	std::filesystem::path path = directory / (time + ".jpg");
+	int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	for (int number = 1; fd < 0 && errno == EEXIST && number < MAX_PER_SECOND; ++number) {
+		path = directory / (time + "-" + std::to_string(number) + ".jpg");
+		fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	}
 	if (fd < 0) {
 		throw std::runtime_error("Could not create " + path.string() + ": " + std::strerror(errno));
 	}

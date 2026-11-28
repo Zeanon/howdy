@@ -6,6 +6,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -139,6 +140,16 @@ int main() {
 	}
 	check("a linked directory is refused", refused, true);
 	check("and nothing in it is deleted", fs::exists(elsewhere / "old.jpg"), true);
+
+	// Several snapshots of the same second
+	fs::remove_all(DIRECTORY);
+	const std::vector<cv::Mat> frames{cv::Mat(48, 64, CV_8UC3, cv::Scalar(0, 0, 0))};
+	std::set<std::string> generated;
+	for (int i = 0; i < 3; ++i) {
+		generated.insert(howdy::generate_snapshot(frames, {"test"}).filename().string());
+	}
+	check("each has a name of its own", generated.size(), static_cast<std::size_t>(3));
+	check("and all of them are there", names(), generated);
 
 	return failed ? 1 : 0;
 }

@@ -13,6 +13,10 @@ from datetime import datetime, UTC
 from . import paths_factory
 
 
+# How many snapshots of the same second get a name of their own
+MAX_PER_SECOND = 100
+
+
 def generate(frames, text_lines):
 	"""Generate a snapshot from given frames"""
 
@@ -69,16 +73,19 @@ def generate(frames, text_lines):
 	os.makedirs(snapshots_dir, mode=0o700, exist_ok=True)
 	os.chmod(snapshots_dir, 0o700)
 
-	# Generate a filename based on the current time
-	filename = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.jpg")
-	filepath = paths_factory.snapshot_path(filename)
-
-	# Create snapshot file with owner-only permissions
-	fd = os.open(
-		filepath,
-		os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-		0o600,
-	)
+	# The name is the time, with a number behind it if there is one of this second
+	# already
+	now = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+	for number in range(MAX_PER_SECOND):
+		filename = f"{now}-{number}.jpg" if number else f"{now}.jpg"
+		filepath = paths_factory.snapshot_path(filename)
+		try:
+			# Create snapshot file with owner-only permissions
+			fd = os.open(filepath, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+			break
+		except FileExistsError:
+			if number == MAX_PER_SECOND - 1:
+				raise
 
 	try:
 		with os.fdopen(fd, "wb") as file:
