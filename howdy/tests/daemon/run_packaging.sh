@@ -46,6 +46,29 @@ back_up "$WORK_DIR/pam/polkit-1" > /dev/null
 expect "the first backup stays" "$(cat "$WORK_DIR/pam/polkit-1.bak")" original
 expect "the second one has its own name" "$(cat "$WORK_DIR/pam/polkit-1.bak.1")" howdy
 
+echo "--- the download of the OpenVINO models"
+# With stand-ins for the download, the checksum and Python. It wants to be root, which a user namespace gives
+if unshare -r true 2> /dev/null; then
+	OV="$WORK_DIR/openvino"
+	rm -rf "$OV"
+	mkdir -p "$OV/bin" "$OV/models"
+	printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --output-document=*) out="${a#*=}" ;; --help) exit 0 ;; esac; done\necho model > "$out"\ncase "$out" in *"$BREAK_AT"*) exit 1 ;; esac\n' > "$OV/bin/wget"
+	printf '#!/bin/sh\ncat > /dev/null\n' > "$OV/bin/sha256sum"
+	printf '#!/bin/sh\nexit 1\n' > "$OV/bin/python-without"
+	chmod +x "$OV/bin/"*
+	sed -e "s|@openvino_cache_dir@|$OV/cache|" -e "s|@python_path@|$OV/bin/python-without|g" \
+		"$REPOSITORY/howdy/assets/openvino-models/install.sh.in" > "$OV/models/install.sh"
+	BREAK_AT=reidentification-retail-0095.bin PATH="$OV/bin:$PATH" unshare -r bash "$OV/models/install.sh" > "$OV/log" 2>&1
+	expect "a download that breaks off fails" "$([ $? = 0 ] && echo no || echo yes)" yes
+	expect "no file with a part of the content" "$(cd "$OV/models" && ls *reidentification-retail-0095.bin* *.part 2> /dev/null)" ""
+	BREAK_AT=nothing PATH="$OV/bin:$PATH" unshare -r bash "$OV/models/install.sh" > "$OV/log" 2>&1
+	expect "without the Python package the script ends well" "$?" 0
+	expect "it says what is missing" "$(grep -c 'damo-flir was not converted' "$OV/log")" 1
+	expect "the other models are there" "$(cd "$OV/models" && ls *.xml *.bin | wc -l)" 8
+else
+	echo "SKIP  no user namespace, the download of the OpenVINO models is not tested"
+fi
+
 if ! command -v dpkg > /dev/null; then
 	echo "SKIP  there is no dpkg, the scripts of the Debian package are not tested"
 	exit $failed
