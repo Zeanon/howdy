@@ -228,9 +228,10 @@ def on_model_rename(self, widget=None):
 
 	# Create the input field with the current name
 	entry = gtk.Entry()
-	# A longer name, given on the command line, is not cut by opening the dialog
-	entry.set_max_length(max(24, len(current)))
+	entry.set_max_length(24)
 	entry.set_text(current)
+	# A longer name of an older model is shown cut. Only a name that was changed is saved
+	shown = entry.get_text().strip()
 	entry.connect("activate", lambda _: dialog.response(gtk.ResponseType.OK))
 
 	hbox = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=5)
@@ -240,11 +241,14 @@ def on_model_rename(self, widget=None):
 	dialog.show_all()
 
 	response = dialog.run()
+	entered = entry.get_text().strip()
 	# The list is comma separated for machines
-	name = entry.get_text().strip().replace(",", "")
+	name = entered.replace(",", "")
 	dialog.destroy()
 
-	if response != gtk.ResponseType.OK or not name or name == current:
+	if response != gtk.ResponseType.OK or entered == shown:
+		return
+	if not name or name == current:
 		return
 
 	builtins.howdy_args = Args(

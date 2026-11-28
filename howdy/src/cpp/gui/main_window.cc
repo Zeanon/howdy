@@ -384,9 +384,10 @@ void MainWindow::ask_to_rename_model() {
 	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
 
 	GtkWidget* entry = gtk_entry_new();
-	// A longer name, given on the command line, is not cut by opening the dialog
-	gtk_entry_set_max_length(GTK_ENTRY(entry), static_cast<gint>(std::max<glong>(24, g_utf8_strlen(current.c_str(), -1))));
+	gtk_entry_set_max_length(GTK_ENTRY(entry), 24);
 	gtk_entry_set_text(GTK_ENTRY(entry), current.c_str());
+	// A longer name of an older model is shown cut. Only a name that was changed is saved
+	const std::string shown = trim(gtk_entry_get_text(GTK_ENTRY(entry)));
 	// Enter in the field confirms the dialog
 	g_signal_connect(
 		entry, "activate", G_CALLBACK(+[](GtkWidget* /*entry*/, gpointer dialog_data) { gtk_dialog_response(GTK_DIALOG(dialog_data), GTK_RESPONSE_OK); }),
@@ -402,9 +403,10 @@ void MainWindow::ask_to_rename_model() {
 	std::string name = trim(gtk_entry_get_text(GTK_ENTRY(entry)));
 	gtk_widget_destroy(dialog);
 
+	const bool changed = name != shown;
 	// The list is comma separated for machines
 	std::erase(name, ',');
-	if (response == GTK_RESPONSE_OK && !name.empty() && name != current) {
+	if (response == GTK_RESPONSE_OK && changed && !name.empty() && name != current) {
 		if (const ModelRow* row = row_of(model_id)) {
 			rename_model(row->number, current, row->seconds, name);
 		}
