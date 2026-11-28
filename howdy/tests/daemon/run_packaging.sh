@@ -34,6 +34,18 @@ expect "a config that is there is kept" "$(cat "$INSTALLED")" changed
 MESON_INSTALL_DESTDIR_PREFIX="$WORK_DIR/config/prefix" sh "$CONFIG_SCRIPT" "$WORK_DIR/config/default.ini" etc/howdy > /dev/null
 expect "a relative directory is below the prefix" "$(cat "$WORK_DIR/config/prefix/etc/howdy/config.ini")" default
 
+echo "--- the backups of install-additional.sh"
+rm -rf "$WORK_DIR/pam"
+mkdir -p "$WORK_DIR/pam"
+# Only the function, the script itself writes to /etc/pam.d
+eval "$(sed -n '/^back_up()/,/^}/p' "$REPOSITORY/howdy/assets/additional/install-additional.sh")"
+echo original > "$WORK_DIR/pam/polkit-1"
+back_up "$WORK_DIR/pam/polkit-1" > /dev/null
+echo howdy > "$WORK_DIR/pam/polkit-1"
+back_up "$WORK_DIR/pam/polkit-1" > /dev/null
+expect "the first backup stays" "$(cat "$WORK_DIR/pam/polkit-1.bak")" original
+expect "the second one has its own name" "$(cat "$WORK_DIR/pam/polkit-1.bak.1")" howdy
+
 if ! command -v dpkg > /dev/null; then
 	echo "SKIP  there is no dpkg, the scripts of the Debian package are not tested"
 	exit $failed

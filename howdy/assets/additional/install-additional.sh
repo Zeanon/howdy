@@ -6,6 +6,16 @@ if [[ "$EUID" != 0 ]]; then
 fi
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+# Keeps a copy of a PAM file. An older backup stays: it may be the only one of the original file.
+back_up() {
+    local target="$1.bak" number=1
+    while [ -e "$target" ] || [ -L "$target" ]; do
+        target="$1.bak.$number"
+        number=$((number + 1))
+    done
+    cp -- "$1" "$target" && echo "Backed up $1 to $target"
+}
+
 # The files come from next to this script, not from the directory it is started from
 cd -- "$SCRIPT_DIR" || exit 1
 
@@ -17,7 +27,7 @@ case $kde in
             read -p "Back up kde-fingerprint pam file? [y|N]" backup
             backup="${backup:=N}"
             case $backup in
-                y|Y) cp /etc/pam.d/kde-fingerprint /etc/pam.d/kde-fingerprint.bak && echo "Backed up kde-fingerprint pam file to kde-fingerprint.bak" ;;
+                y|Y) back_up /etc/pam.d/kde-fingerprint || exit 1 ;;
                 *) echo "Did not back up kde-fingerprint pam file" ;;
             esac
         fi
@@ -34,7 +44,7 @@ case $polkit in
             read -p "Back up polkit pam file? [y|N]" backup
             backup="${backup:=N}"
             case $backup in
-                y|Y) cp /etc/pam.d/polkit-1 /etc/pam.d/polkit-1.bak && echo "Backed up polkit pam file to polkit-1.bak" ;;
+                y|Y) back_up /etc/pam.d/polkit-1 || exit 1 ;;
                 *) echo "Did not back up polkit pam file" ;;
             esac
         fi 

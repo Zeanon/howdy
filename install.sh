@@ -225,7 +225,7 @@ pam_files_naming() {
     local file found=1
     for file in /etc/pam.d/*; do
         case "$file" in
-            *.bak | *.pam-old | *.dpkg-*) continue ;;
+            *.bak | *.bak.* | *.pam-old | *.dpkg-*) continue ;;
         esac
         if sed 's/#.*//' -- "$file" 2> /dev/null | grep -qF -- "$1"; then
             echo "$file"
