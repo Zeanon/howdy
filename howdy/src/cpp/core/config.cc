@@ -34,4 +34,8 @@ std::optional<long> Config::get_optional_int(const std::string& section, const s
 	return get_int(section, key, 0);
 }
 
+std::string openvino_device(const Config& config) {
+	return trim(to_upper(config.get("video", "openvino_device", "GPU")), "\"");
+}
+
 } // namespace howdy

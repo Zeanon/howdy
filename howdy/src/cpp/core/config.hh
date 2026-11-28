@@ -32,4 +32,7 @@ class Config {
 	INIReader reader_;
 };
 
+// The device OpenVINO loads the models to, [video] openvino_device, also if it is written in quotes
+[[nodiscard]] std::string openvino_device(const Config& config);
+
 } // namespace howdy

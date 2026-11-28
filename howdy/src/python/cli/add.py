@@ -95,7 +95,9 @@ async def _run(dialog=None):
 		use_openvino = config.getboolean(
 			"face_authentication", "use_openvino", fallback=False
 		)
-		openvino_device = config.get("video", "openvino_device", fallback="GPU").upper()
+		openvino_device = (
+			config.get("video", "openvino_device", fallback="GPU").upper().strip('"')
+		)
 
 		pose_predictor = None
 

@@ -271,7 +271,7 @@ std::unique_ptr<VideoCapture> open_camera(const Config& config) {
 // not fall back to dlib, if the models are missing they have to be installed.
 void setup_openvino([[maybe_unused]] const Config& config, [[maybe_unused]] TestContext& context) {
 #ifdef HOWDY_WITH_OPENVINO
-	const std::string device = to_upper(config.get("video", "openvino_device", "GPU"));
+	const std::string device = openvino_device(config);
 	try {
 		context.backend = create_openvino_backend(device, true);
 		context.spoof_detector = std::make_unique<SpoofDetector>(device);

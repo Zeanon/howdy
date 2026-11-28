@@ -20,7 +20,7 @@ std::unique_ptr<FaceBackend> create_face_backend(const Config& config, const std
 
 	if (use_openvino) {
 #ifdef HOWDY_WITH_OPENVINO
-		const std::string device = to_upper(config.get("video", "openvino_device", "GPU"));
+		const std::string device = openvino_device(config);
 		try {
 			// A user can not write to the system wide cache and gets one in the home. Root keeps to the
 			// system wide one: what is below a home is under the control of its user, who could put a link

@@ -254,7 +254,7 @@ void Authenticator::read_config() {
 	dark_threshold_ = config_.get_float("video", "dark_threshold", 50.0);
 	max_height_ = config_.get_float("video", "max_height", 320.0);
 	rotate_ = static_cast<int>(config_.get_int("video", "rotate", 0));
-	openvino_device_ = trim(to_upper(config_.get("video", "openvino_device", "GPU")), "\"");
+	openvino_device_ = openvino_device(config_);
 }
 
 void Authenticator::initialize_models(bool landmarks) {

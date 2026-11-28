@@ -253,7 +253,9 @@ video_certainty = round(
 	5,
 )
 dark_threshold = config.getfloat("video", "dark_threshold", fallback=60)
-openvino_device = config.get("video", "openvino_device", fallback="GPU").upper()
+openvino_device = (
+	config.get("video", "openvino_device", fallback="GPU").upper().strip('"')
+)
 identical_threshold = (
 	config.getfloat("face_authentication", "identical_threshold", fallback=99.75) / 100
 )
