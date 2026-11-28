@@ -196,7 +196,9 @@ class VideoCapture:
 			if self.fps != 0:
 				self.internal.set(cv2.CAP_PROP_FPS, self.fps)
 
-		self.brightness = self.config.getint("video", "brightness", fallback=None)
+		# Empty is not set, as the C++ daemon takes it
+		brightness = self.config.get("video", "brightness", fallback="").strip()
+		self.brightness = int(brightness) if brightness else None
 		if self.brightness is not None:
 			self.original_brightness = self.internal.get(cv2.CAP_PROP_BRIGHTNESS)
 			self.internal.set(cv2.CAP_PROP_BRIGHTNESS, self.brightness)

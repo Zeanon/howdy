@@ -35,7 +35,9 @@ def on_page_switch(self, notebook, page, page_num):
 			print(S("Can't open camera"))
 
 		self.original_brightness = None
-		self.brightness = self.config.getint("video", "brightness", fallback=None)
+		# Empty is not set
+		brightness = self.config.get("video", "brightness", fallback="").strip()
+		self.brightness = int(brightness) if brightness else None
 		if self.brightness is not None:
 			self.original_brightness = self.capture.get(cv2.CAP_PROP_BRIGHTNESS)
 			self.capture.set(cv2.CAP_PROP_BRIGHTNESS, self.brightness)
