@@ -578,7 +578,8 @@ void Onboarding::finish() {
 
 	GtkWidget* finish_button = widget("finishbutton");
 	gtk_widget_show(finish_button);
-	gtk_window_set_focus(GTK_WINDOW(window_), finish_button);
+	// Not before it is saved: pkexec may still be asking for the password
+	gtk_widget_set_sensitive(finish_button, FALSE);
 	finished_ = true;
 
 	const auto alive = alive_;
@@ -588,7 +589,11 @@ void Onboarding::finish() {
 		}
 		if (result.exit_code != 0) {
 			show_error(S("Error setting certainty"), S("Certainty is set to the default value, Howdy setup is complete"));
+			return;
 		}
+		GtkWidget* button = widget("finishbutton");
+		gtk_widget_set_sensitive(button, TRUE);
+		gtk_window_set_focus(GTK_WINDOW(window_), button);
 	});
 }
 
