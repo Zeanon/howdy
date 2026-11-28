@@ -290,6 +290,11 @@ run "$HOWDY" list --plain
 expect "list shows the new name" "$output" "0,2023-11-14 22:13:20,first
 1,2023-11-14 22:15:00,Living room"
 TOO_LONG="The name is longer than 24 characters, please choose a shorter one"
+BAD_CHARACTERS="The name has characters that can not be used, please choose another one"
+# An arrow key leaves such characters: a new name is asked for
+run bash -c "printf 'Off\\033[Dice\\nDesk\\n' | script -qec \"'$HOWDY' rename 1\" /dev/null"
+expect_contains "a name with the characters of an arrow key is not taken" "$output" "$BAD_CHARACTERS"
+expect_contains "the next one is" "$("$HOWDY" list --plain)" ",Desk"
 run "$HOWDY" rename 1 "A name with more than 24 characters"
 expect "rename with a name that is too long, exit code" "$code" 1
 expect_contains "and says so" "$output" "$TOO_LONG"
@@ -443,7 +448,7 @@ run "$HOWDY" add -y -- "A name with more than 24 characters"
 expect "add with a name that is too long, exit code" "$code" 1
 expect_contains "add with a name that is too long says so" "$output" "$TOO_LONG"
 run "$HOWDY" add -y -- $'a\tb'
-expect_contains "add with a control character fails before the recording" "$output" "Model label has invalid characters"
+expect_contains "add with a control character fails before the recording" "$output" "$BAD_CHARACTERS"
 # With somebody to ask the name is asked for again, then the camera is needed
 write_config /dev/does-not-exist
 run bash -c "printf 'Another name that is too long\\nOffice\\n' | script -qec \"'$HOWDY' add 'A name with more than 24 characters'\" /dev/null"

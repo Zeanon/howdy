@@ -14,14 +14,17 @@ MAX_LABEL_CHARACTERS = 24
 MAX_LABEL_BYTES = 256
 
 
-def label_too_long(label):
-	"""Whether the name, without the commas that are removed from it, is too long"""
-	return len(label.replace(",", "")) > MAX_LABEL_CHARACTERS
-
-
-def label_too_long_message():
-	"""What `howdy add` and `howdy rename` say to such a name"""
-	return S("The name is longer than 24 characters, please choose a shorter one")
+def label_refusal(label):
+	"""Why `howdy add` and `howdy rename` do not take the name of a model, None if
+	they do: it has, without the commas that are removed from it, too many
+	characters, or ones that a name can not have, like the ones an arrow key leaves"""
+	if len(label.replace(",", "")) > MAX_LABEL_CHARACTERS:
+		return S("The name is longer than 24 characters, please choose a shorter one")
+	if any(unicodedata.category(char) == "Cc" for char in label):
+		return S(
+			"The name has characters that can not be used, please choose another one"
+		)
+	return None
 
 
 def label_problem(label):

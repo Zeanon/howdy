@@ -12,8 +12,7 @@ import configparser
 from ..i18n import S
 from ..model_limits import (
 	label_problem,
-	label_too_long,
-	label_too_long_message,
+	label_refusal,
 	many_models,
 	many_models_warning,
 )
@@ -195,11 +194,11 @@ async def _run(dialog=None):
 		# Nobody can answer with -y, or without a TTY / with a closed stdin as when the
 		# setup wizard / Settings runs add with capture_output
 		interactive = not builtins.howdy_args.y and sys.stdin.isatty()
-		# A name that is too long is not taken, another one has to be given
-		if label_too_long(label):
+		# A name that is not taken, another one has to be given
+		if refusal := label_refusal(label):
 			if not interactive:
-				exit(label_too_long_message())
-			print(label_too_long_message())
+				exit(refusal)
+			print(refusal)
 			label = default_label
 
 		if not interactive:
@@ -214,9 +213,9 @@ async def _run(dialog=None):
 					)
 				except EOFError:
 					label_in = ""
-				if not label_too_long(label_in):
+				if not (refusal := label_refusal(label_in)):
 					break
-				print(label_too_long_message())
+				print(refusal)
 
 			# Set the custom label (if any)
 			if label_in != "":

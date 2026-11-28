@@ -57,12 +57,10 @@ void say(const Options& options, const std::string& line);
 // Print the question and read the answer from stdin, an empty string on EOF
 std::string ask(const std::string& prompt);
 
-// Whether the name of a model, without the commas that are removed from it, has more than the 24
-// characters (not bytes) that `howdy add` and `howdy rename` accept
-bool label_too_long(const std::string& label);
-
-// What they say to such a name
-const char* label_too_long_message();
+// Why `howdy add` and `howdy rename` do not take the name of a model, nullptr if they do: it has,
+// without the commas that are removed from it, more than 24 characters (not bytes), or characters
+// that a name can not have, like the ones an arrow key leaves
+const char* label_refusal(const std::string& label);
 
 // Ask a yes/no question that defaults to no
 bool confirm(const std::string& prompt);

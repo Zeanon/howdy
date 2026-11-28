@@ -163,19 +163,19 @@ int run_rename(const Options& options) {
 		throw CliError(std::string(S("No model with ID ")) + id + " exists for " + options.user);
 	}
 
-	// Get the new name from the cli arguments if provided, otherwise ask for it. A name that is too
-	// long is not taken, another one has to be given. The one the model has can be kept
+	// Get the new name from the cli arguments if provided, otherwise ask for it. A name that is not
+	// taken has to be given anew. The one the model has can be kept
 	const bool interactive = !options.yes && isatty(STDIN_FILENO) != 0;
-	const auto refused = [&found](const std::string& name) { return name != found->label && label_too_long(name); };
+	const auto refusal_of = [&found](const std::string& name) { return name != found->label ? label_refusal(name) : nullptr; };
 	std::string label;
 	bool given = options.arguments.size() > 1;
 	if (given) {
 		label = options.arguments[1];
-		if (refused(label)) {
+		if (const char* refusal = refusal_of(label)) {
 			if (!interactive) {
-				throw CliError(label_too_long_message());
+				throw CliError(refusal);
 			}
-			std::cout << label_too_long_message() << '\n';
+			std::cout << refusal << '\n';
 			given = false;
 		}
 	}
@@ -185,8 +185,8 @@ int run_rename(const Options& options) {
 		}
 		const std::string prompt = std::string(S("Enter a new label for this model [")) + found->label + "]: ";
 		label = ask(prompt);
-		while (refused(label)) {
-			std::cout << label_too_long_message() << '\n';
+		while (const char* refusal = refusal_of(label)) {
+			std::cout << refusal << '\n';
 			label = ask(prompt);
 		}
 		if (label.empty()) {

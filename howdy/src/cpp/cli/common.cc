@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "cli.hh"
+#include "model_limits.hh"
 #include "polkit.hh"
 #include "util.hh"
 
@@ -41,15 +42,17 @@ bool confirm(const std::string& prompt) {
 	return answer == "y";
 }
 
-bool label_too_long(const std::string& label) {
+const char* label_refusal(const std::string& label) {
 	// Bytes of the form 10xxxxxx continue a character
 	const auto characters =
 		std::count_if(label.begin(), label.end(), [](char byte) { return byte != ',' && (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U; });
-	return characters > MAX_LABEL_CHARACTERS;
-}
-
-const char* label_too_long_message() {
-	return S("The name is longer than 24 characters, please choose a shorter one");
+	if (characters > MAX_LABEL_CHARACTERS) {
+		return S("The name is longer than 24 characters, please choose a shorter one");
+	}
+	if (has_control_characters(label)) {
+		return S("The name has characters that can not be used, please choose another one");
+	}
+	return nullptr;
 }
 
 BusPtr open_system_bus() {

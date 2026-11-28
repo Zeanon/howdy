@@ -71,12 +71,12 @@ int run_add(const Options& options) {
 	// Nobody can answer with -y, or without a TTY / with a closed stdin as when the setup
 	// wizard / Settings runs add with the output captured
 	const bool interactive = !options.yes && isatty(STDIN_FILENO) != 0;
-	// A name that is too long is not taken, another one has to be given
-	if (label_too_long(label)) {
+	// A name that is not taken, another one has to be given
+	if (const char* refusal = label_refusal(label)) {
 		if (!interactive) {
-			throw CliError(label_too_long_message());
+			throw CliError(refusal);
 		}
-		std::cout << label_too_long_message() << '\n';
+		std::cout << refusal << '\n';
 		label = default_label;
 	}
 
@@ -86,8 +86,8 @@ int run_add(const Options& options) {
 		// Ask the user for a custom label
 		const std::string prompt = std::string(S("Enter a label for this new model [")) + label + "]: ";
 		std::string label_in = ask(prompt);
-		while (label_too_long(label_in)) {
-			std::cout << label_too_long_message() << '\n';
+		while (const char* refusal = label_refusal(label_in)) {
+			std::cout << refusal << '\n';
 			label_in = ask(prompt);
 		}
 		if (!label_in.empty()) {
