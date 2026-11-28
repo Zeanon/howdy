@@ -70,6 +70,8 @@ E "genuine face" SUCCESS
 # The thresholds come from the config file, a change counts without a restart of the daemon
 change_config "${NOLIVE[@]}" face_authentication.certainty=99
 E "genuine, strict certainty=99 in the changed config" TIMEOUT
+: > "$T/etc/config.ini"
+E "an empty config, as while it is saved, keeps the settings" TIMEOUT
 change_config "${NOLIVE[@]}" face_authentication.use_cnn=true face_authentication.timeout=120
 E "the changed config takes other models" SUCCESS
 change_config "${NOLIVE[@]}" face_authentication.timeout=nonsense

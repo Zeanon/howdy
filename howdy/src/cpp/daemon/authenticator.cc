@@ -12,6 +12,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -48,6 +49,10 @@ const char* to_string(Status status) noexcept {
 }
 
 namespace {
+
+// How long the config file must stay the same before it is loaded, and how often that is waited for
+constexpr auto CONFIG_SETTLE_TIME = std::chrono::milliseconds(50);
+constexpr int CONFIG_ATTEMPTS = 10;
 
 // The longest timeout a caller without privileges can ask for, if the config does not allow more
 constexpr double UNPRIVILEGED_MAX_TIMEOUT = 60;
@@ -106,6 +111,20 @@ std::optional<std::string> file_text(const std::string& path) {
 	return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
+// The config file and what it says, once it is there as a whole: an editor that writes it in place
+// leaves it empty or half written for a moment. std::nullopt if it does not become so.
+std::optional<std::pair<std::string, Config>> settled_config(const std::string& path) {
+	for (int attempt = 0; attempt < CONFIG_ATTEMPTS; ++attempt) {
+		const auto before = file_text(path);
+		std::this_thread::sleep_for(CONFIG_SETTLE_TIME);
+		const Config config(path);
+		if (before.has_value() && !before->empty() && before == file_text(path)) {
+			return std::make_pair(*before, config);
+		}
+	}
+	return std::nullopt;
+}
+
 } // namespace
 
 Authenticator::Authenticator(PopupSink& popup)
@@ -148,17 +167,18 @@ bool Authenticator::load_if_needed(bool changed) {
 		return true;
 	}
 	const std::lock_guard<std::mutex> lock(models_mutex_);
-	auto text = file_text(config_path_);
-	// A file that can not be read right now, while an editor replaces it, keeps the settings
-	if (backend_ && !text.has_value()) {
-		return true;
+	auto settled = settled_config(config_path_);
+	if (!settled.has_value()) {
+		log(LOG_WARNING, "The config file is empty, can not be read or is still being written");
+		// The settings in use stay, without models there are none
+		return backend_ != nullptr;
 	}
 
 	log(LOG_INFO, "Loading the changed config");
 	try {
-		config_ = Config(config_path_);
+		config_ = std::move(settled->second);
 		load_settings();
-		config_text_ = std::move(text);
+		config_text_ = std::move(settled->first);
 	} catch (const std::exception& exc) {
 		log(LOG_ERR, std::string("Could not load the changed config: ") + exc.what());
 		// Nothing is authenticated with half of it, the next request tries again

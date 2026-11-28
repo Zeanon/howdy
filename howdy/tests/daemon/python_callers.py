@@ -1148,6 +1148,15 @@ check(
 	(request(), loaded),
 	(True, [False, True, True]),
 )
+# While an editor writes the file in place it is empty for a moment
+open(auth_module.paths_factory.config_file_path(), "w").close()
+check(
+	"an empty config keeps the settings",
+	(request(), daemon.use_cnn, loaded),
+	(True, True, [False, True, True]),
+)
+daemon._initialized = False
+check("without settings it is not enough", request(), False)
 
 print("--- howdy set replaces a value on several lines")
 CONFIG = os.path.join(WORK_DIR, "etc", "config.ini")

@@ -94,6 +94,12 @@ def probability_to_certainty(probability):
 	return 0.5 * ((100.0 - p) / 50.0) ** 0.569323
 
 
+# How long the config file must stay the same before it is loaded, in seconds, and how
+# often that is waited for
+CONFIG_SETTLE_TIME = 0.05
+CONFIG_ATTEMPTS = 10
+
+
 class Preview(NamedTuple):
 	has_face_model: bool
 	config_changed: bool
@@ -136,10 +142,21 @@ class HowdyAuthenticator:
 		except OSError:
 			return None
 
+	def _settled_config_text(self):
+		"""The content of the config file once it is there as a whole: an editor that
+		writes it in place leaves it empty or half written for a moment. None if it
+		does not become so."""
+		for _ in range(CONFIG_ATTEMPTS):
+			before = self._config_text()
+			time.sleep(CONFIG_SETTLE_TIME)
+			if before and before == self._config_text():
+				return before
+		return None
+
 	def _load(self, text):
 		"""Apply the config, the models are only loaded if their options changed"""
 		self._initialized = False
-		self._read_config()
+		self._read_config(text)
 		# Old snapshots go away even if no new ones are saved any more
 		self._prune_snapshots()
 
@@ -168,11 +185,14 @@ class HowdyAuthenticator:
 		if self._initialized and not changed:
 			return True
 		with self._models_lock:
-			text = self._config_text()
-			# A file that can not be read right now, while an editor replaces it, keeps
-			# the settings
-			if self._initialized and text is None:
-				return True
+			text = self._settled_config_text()
+			if text is None:
+				syslog.syslog(
+					syslog.LOG_WARNING,
+					"The config file is empty, can not be read or is still being written",
+				)
+				# The settings in use stay, without models there are none
+				return self._initialized
 
 			syslog.syslog(syslog.LOG_INFO, "Loading the changed config")
 			try:
@@ -213,9 +233,12 @@ class HowdyAuthenticator:
 		finally:
 			self._models_lock.release()
 
-	def _read_config(self):
+	def _read_config(self, text=None):
 		self.config = configparser.ConfigParser()
-		self.config.read(paths_factory.config_file_path())
+		if text is None:
+			self.config.read(paths_factory.config_file_path())
+		else:
+			self.config.read_string(text.decode())
 
 		# Get all config values needed
 		self.use_cnn = self.config.getboolean(
