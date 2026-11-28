@@ -896,6 +896,27 @@ HOWDY_TEST_REMOTE=1 run_pam
 expect "abort-if-ssh=false: the remote session is not skipped" "$(result_of)" 0
 echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
 
+echo "--- the lists of users"
+# Spaces and quotes do not keep a name from being found. An ignored module is 6, see above
+cp "$T/etc/config.ini" "$T/config.ini.lists"
+for list in "$USER_NAME" "somebody, $USER_NAME" "\"somebody,$USER_NAME\"" "\"$USER_NAME\""; do
+	"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" "core.blacklist=$list"
+	chmod 644 "$T/etc/config.ini"
+	run_pam
+	expect "blacklist = $list: skipped" "$(result_of)" 6
+done
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" 'core.whitelist=""' "core.blacklist=somebody"
+chmod 644 "$T/etc/config.ini"
+run_pam
+expect "an empty whitelist, somebody else on the blacklist: the face authenticates" "$(result_of)" 0
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" "core.whitelist=somebody, $USER_NAME"
+chmod 644 "$T/etc/config.ini"
+run_pam
+expect "a name after a space on the whitelist: the face authenticates" "$(result_of)" 0
+
+cp "$T/config.ini.lists" "$T/etc/config.ini"
+chmod 644 "$T/etc/config.ini"
+
 echo "--- the password prompt comes first"
 # The prompt is printed by the password task, the notices by the module. Without a wait between them the
 # order depends on which is faster, so it is tried more than once.
