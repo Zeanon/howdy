@@ -69,6 +69,7 @@ verify "shape_predictor_5_face_landmarks.dat.bz2" \
 # Uncompress the data files and delete the original archive
 echo " "
 echo "Unpacking..."
-bzip2 -d -f *.bz2
+# Without all of them the script must not end well
+bzip2 -d -f *.bz2 || exit 1
 
 chmod 644 *.dat

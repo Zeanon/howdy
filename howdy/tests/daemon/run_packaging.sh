@@ -65,6 +65,16 @@ if unshare -r true 2> /dev/null; then
 	expect "without the Python package the script ends well" "$?" 0
 	expect "it says what is missing" "$(grep -c 'damo-flir was not converted' "$OV/log")" 1
 	expect "the other models are there" "$(cd "$OV/models" && ls *.xml *.bin | wc -l)" 8
+	echo "--- the download of the dlib models"
+	DLIB="$WORK_DIR/dlib"
+	rm -rf "$DLIB"
+	mkdir -p "$DLIB"
+	cp "$REPOSITORY/howdy/assets/dlib-models/install.sh" "$DLIB/install.sh"
+	# A full disk: one file is unpacked, the next one not
+	printf '#!/bin/sh\necho model > first.dat\nexit 1\n' > "$OV/bin/bzip2"
+	chmod +x "$OV/bin/bzip2"
+	BREAK_AT=nothing PATH="$OV/bin:$PATH" unshare -r bash "$DLIB/install.sh" > "$DLIB/log" 2>&1
+	expect "unpacking that fails fails the script" "$([ $? = 0 ] && echo no || echo yes)" yes
 else
 	echo "SKIP  no user namespace, the download of the OpenVINO models is not tested"
 fi
