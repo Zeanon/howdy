@@ -86,15 +86,10 @@ async def _run(expected_label=None, expected_time=None):
 			reason += "\thowdy list"
 			exit(reason)
 
-		# Try to load the models file and abort if the user does not have it yet
 		try:
 			encodings = await list_models(bus)
-		except FileNotFoundError:
-			reason = S("No face model known for the user {}, please run:\n").format(
-				user
-			)
-			reason += "\thowdy add"
-			exit(reason)
+		except Exception as exc:
+			exit(S("Failed to retrieve face models: {}").format(exc))
 
 		# Get the ID from the cli arguments and look for the model
 		id = builtins.howdy_args.arguments[0]

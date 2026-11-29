@@ -12,7 +12,9 @@ so neither a bus nor polkit is needed.
 
 import asyncio
 import builtins
+import contextlib
 import importlib
+import io
 import itertools
 import json
 import os
@@ -1540,6 +1542,51 @@ check("sudo acts for its user", cli_version(SUDO_USER="nobody"), "Howdy test")
 check("doas too", cli_version(DOAS_USER="nobody"), "Howdy test")
 check("sudo of root is still root", "as root" in cli_version(SUDO_USER="root"), True)
 
+print("--- the models can not be listed")
+
+
+async def no_list(bus):
+	raise RuntimeError("Face model file is invalid")
+
+
+async def allowed(**kwargs):
+	pass
+
+
+class ListBus:
+	def __init__(self, **kwargs):
+		pass
+
+	async def connect(self):
+		return self
+
+	def disconnect(self):
+		pass
+
+
+for name in ("remove", "rename"):
+	command = importlib.import_module(f"howdy.cli.{name}")
+	command.list_models = no_list
+	command.check_authorization = allowed
+	command.MessageBus = ListBus
+	builtins.howdy_args = types.SimpleNamespace(
+		user="nobody", arguments=["0", "name"], gui=False, y=True
+	)
+	output = io.StringIO()
+	try:
+		with contextlib.redirect_stdout(output):
+			command.run()
+		result = "done"
+	except SystemExit as exc:
+		result = (exc.code, output.getvalue().strip())
+	except Exception as exc:
+		result = type(exc).__name__
+	check(
+		f"{name} says why",
+		result,
+		(1, "Failed to retrieve face models: Face model file is invalid"),
+	)
+
 print("--- ffmpeg that does not deliver")
 
 
@@ -1843,8 +1890,6 @@ for name, capture, want in (
 	check(f"howdy add, {name}: exit status and release", (code, released), want)
 
 print("--- howdy disable says only what it has done")
-import contextlib  # noqa: E402
-import io  # noqa: E402
 import runpy  # noqa: E402
 
 disable_config = os.path.join(WORK_DIR, "disable.ini")
