@@ -87,25 +87,6 @@ inline std::string translate_with_name(const char* message, const std::string& n
 	}
 }
 
-// The options of the module that the face authentication daemon does not take from the PAM
-// configuration any more, they are read from the config file
-inline bool is_removed_face_option(const std::string& arg) {
-	static constexpr std::array<std::string_view, 11> REMOVED = {
-		"face-auth:certainty=",
-		"face-auth:anti-spoof-threshold=",
-		"face-auth:damo-flir-threshold=",
-		"face-auth:micromotion-detection-buffer-size=",
-		"face-auth:micromotion-threshold=",
-		"face-auth:texture-detection-buffer-size=",
-		"face-auth:texture-threshold=",
-		"face-auth:similarity-detection-buffer-size=",
-		"face-auth:identical-threshold=",
-		"face-auth:sudden-change-threshold=",
-		"face-auth:confirmations=",
-	};
-	return std::any_of(REMOVED.begin(), REMOVED.end(), [&](std::string_view option) { return arg.starts_with(option); });
-}
-
 // The configuration decides whether and how Howdy authenticates, so it is only used if nobody
 // but root can change it. The checks run on the opened file, so it can not be swapped in between.
 // `modified` is when the file was changed the last time.
@@ -361,28 +342,20 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				show_auth_popup = std::optional<std::string>("show-auth-popup");
 			} else if (arg.starts_with("face-auth:show-auth-popup=")) {
 				show_auth_popup = std::optional<std::string>(arg.substr(10, arg.length()));
-			} else if (is_removed_face_option(arg)) {
-				// These settings were passed to the daemon, which only reads them from the config file now
-				howdy_log(LOG_WARNING, "The option '%s' is not supported any more, set it in the config file", arg.c_str());
 			} else if (arg.starts_with("global-timeout=")) {
 				global_timeout = str_to_seconds(arg.substr(15, arg.length()), "global timeout");
-			} else if (arg.starts_with("timeout=")) {
-				face_auth_timeout = std::optional<std::string>(arg);
-				fingerprint_timeout = str_to_seconds(arg.substr(8, arg.length()), "fingerprint timeout");
 			} else if (arg.starts_with("face-auth:timeout=")) {
 				face_auth_timeout = std::optional<std::string>(arg.substr(10, arg.length()));
 			} else if (arg.starts_with("fingerprint:timeout=")) {
 				fingerprint_timeout = str_to_seconds(arg.substr(20, arg.length()), "fingerprint timeout");
-			} else if (arg.starts_with("max-tries=")) {
-				read_tries(arg.substr(10), {&max_password_tries, &max_face_auth_tries, &max_fingerprint_tries});
 			} else if (arg.starts_with("password:max-tries=")) {
-				read_tries(arg.substr(19), {&max_password_tries});
+				read_tries(arg.substr(19), max_password_tries);
 			} else if (arg.starts_with("face-auth:max-tries=")) {
-				read_tries(arg.substr(20), {&max_face_auth_tries});
+				read_tries(arg.substr(20), max_face_auth_tries);
 			} else if (arg.starts_with("fingerprint:max-tries=")) {
-				read_tries(arg.substr(22), {&max_fingerprint_tries});
+				read_tries(arg.substr(22), max_fingerprint_tries);
 			} else if (arg.starts_with("password:max-enter-tries=")) {
-				read_tries(arg.substr(25), {&max_enter_tries});
+				read_tries(arg.substr(25), max_enter_tries);
 			} else if (arg.starts_with("password:delay=")) {
 				password_delay = str_to_delay(arg.substr(15, arg.length()), "password delay");
 			} else if (arg.starts_with("workaround=")) {

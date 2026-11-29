@@ -92,7 +92,7 @@ wait_for_name org.boltgolt.howdy.authentication
 
 CONFDIR="$PAM_DIR/pam.d"
 mkdir -p "$CONFDIR"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 # What is preloaded into the program: the login session of the test, and no real virtual keyboard
 PRELOAD="$PAM_DIR/fake_logind.so:$PAM_DIR/fake_uinput.so"
@@ -167,10 +167,10 @@ expect "the user is told who authenticated" "$(has "Face authenticated as $USER_
 expect "the messages come in the order they always had" "$(grep '^MSG' <<< "$OUT" | head -3 | tr '\n' '|')" "MSG 4: Facial authentication...|MSG 4: Please look directly into the camera|MSG 4: |"
 
 # A huge timeout ("-1m" is billions of minutes) is a long one, not one that has already passed
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 global-timeout=-1m" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so global-timeout=-1m" > "$CONFDIR/howdy-test"
 run_pam
 expect "a huge global timeout: authenticated" "$(result_of)" 0
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- foreign face"
 cp "$T/impostor.dat" "$MODEL"
@@ -206,7 +206,7 @@ echo "--- the authentication is ended during the scan"
 # A cancelled face says so, and not that it is not available (the lock screen would not ask it again)
 CANCEL_OUT=$("$PAM_DIR/face_cancel_test" "$USER_NAME" 1000 2>&1)
 expect "cancel() during the scan: the result is cancelled" "$(awk '{print $2}' <<< "$CANCEL_OUT")" cancelled
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 global-timeout=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so global-timeout=1" > "$CONFDIR/howdy-test"
 sleep 2
 run_pam
 # (the face is ended by force here, the rule for a method that still says that it was cancelled is checked
@@ -215,10 +215,10 @@ expect "the global timeout: a failed attempt" "$(result_of)" 7
 sleep 2
 
 echo "--- a wrong password and a face that does not match"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay" > "$CONFDIR/howdy-test"
 run_pam
 expect "the result of the face, the first method with a failed attempt" "$(result_of)" 11
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- the daemon is restarted"
 # The daemon is restarted when the computer wakes up and is gone for a few seconds. The module waits
@@ -269,7 +269,7 @@ echo "--- the daemon starts late"
 # A daemon that is still starting (after the computer woke up) does not say yet whether the user has a face
 # model. The method that has not answered after a second is not announced, a user without a model would
 # be told to look into the camera. The notices of the face come when the daemon answers.
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 init-message" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"
 late_daemon() {
 	stop_daemon
 	run_pam_in_background
@@ -289,7 +289,7 @@ late_daemon
 expect "a late daemon: the face authenticates" "$(result_of)" 0
 expect "a late daemon: the first notice is not given, the face has not answered" "$(has "Look directly into the camera")" no
 expect "a late daemon: the notices come when the face answers" "$(has "Facial authentication...")$(has "Please look directly into the camera")" yesyes
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 cp "$T/impostor.dat" "$MODEL"
 
 echo "--- the daemon is busy"
@@ -311,7 +311,7 @@ cp "$T/impostor.dat" "$MODEL"
 echo "--- a daemon that never comes"
 # The module waits 20 seconds for a daemon that is not there. Then the face has failed like without a
 # daemon: the program is not ended (a signal would end sudo or the lock screen), the others go on.
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
 stop_daemon
@@ -327,11 +327,11 @@ expect "no daemon: the module waited for the daemon" "$([ $((SECONDS - started))
 
 # The global timeout is counted from the start, also while the module waits to announce a method that has
 # not answered
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 global-timeout=3" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so global-timeout=3" > "$CONFDIR/howdy-test"
 run_pam
 expect "no daemon, a global timeout: a failed attempt" "$(result_of)" 7
 expect "no daemon, a global timeout: it ends the wait for the notices" "$([ "$SECONDS_TAKEN" -lt 8 ] && echo yes || echo no)" yes
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 # The same from the config file
 cp "$T/etc/config.ini" "$T/config.ini.saved"
 "$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" "core.global_timeout=3"
@@ -352,7 +352,7 @@ for tool in script setsid pgrep mkfifo; do
 	command -v "$tool" > /dev/null || { echo "Missing $tool"; exit 1; }
 done
 stop_daemon
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay" > "$CONFDIR/howdy-terminal"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay" > "$CONFDIR/howdy-terminal"
 # (a background job of a shell ignores SIGINT and SIGQUIT, the program must not)
 signal_command() {
 	echo "ulimit -c 0; exec env --default-signal=INT,QUIT LD_PRELOAD='$PRELOAD' '$PAM_DIR/pam_test' '$CONFDIR' $1 '$USER_NAME' > '$T/pam_signal.out' 2>&1"
@@ -414,7 +414,7 @@ wait_for_name org.boltgolt.howdy.authentication
 echo "--- the terminal echoes again when the face wins over the password prompt"
 # The prompt turns the echo off and its thread is ended (workaround=native), the module puts the flags back.
 # The password is asked for at the terminal, also when the input of the program comes from somewhere else.
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay workaround=native" > "$CONFDIR/howdy-prompt"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay workaround=native" > "$CONFDIR/howdy-prompt"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
 for input in "the terminal:" "from elsewhere:< /dev/null"; do
@@ -424,7 +424,7 @@ for input in "the terminal:" "from elsewhere:< /dev/null"; do
 	expect "input ${input%:*}: the terminal echoes" "$(grep '^ECHO' "$T/pam_signal.out" | cut -d' ' -f2)" on
 done
 # The same when the global timeout ends the prompt
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay global-timeout=3" > "$CONFDIR/howdy-prompt"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay global-timeout=3" > "$CONFDIR/howdy-prompt"
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
 timeout 30 script -qec "PAM_TEST_TTY_PROMPT=1 sh -c \"$(signal_command howdy-prompt)\"" /dev/null <&9 > /dev/null || true
@@ -432,7 +432,7 @@ expect "after the global timeout: the terminal echoes" "$(grep '^ECHO' "$T/pam_s
 
 # A job in the background does not touch the terminal, which belongs to the program in the foreground: it would
 # be stopped (SIGTTOU) for it
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay workaround=native" > "$CONFDIR/howdy-prompt"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay workaround=native" > "$CONFDIR/howdy-prompt"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
 # Runs the command $1 as a background job, writes to $2 whether it has finished or was stopped
@@ -474,7 +474,7 @@ expect "brought to the foreground: authenticated by the face" "$(grep '^RESULT' 
 expect "brought to the foreground: the terminal echoes" "$(grep '^ECHO' "$T/pam_signal.out" | cut -d' ' -f2)" on
 
 # SIGINT after the face has won, while the module still shows a message: the signal ends the program all the same
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-late"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-late"
 rm -f "$T/pam_signal.out" "$T/show_message"
 watch_face
 PAM_TEST_HOLD_MESSAGE="$T/show_message" script -qec "$(signal_command howdy-late)" /dev/null <&9 > /dev/null &
@@ -499,7 +499,7 @@ export FPRINTD_LOG="$T/fprintd.log"
 start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_fprintd.py"
 FPRINTD_PID=$BACKGROUND_PID
 wait_for_name net.reactivated.Fprint
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 init-message" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"
 "$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/etc/config.ini" "$T/etc/config.ini" fingerprint.enable=true fingerprint.timeout=6s
 chmod 644 "$T/etc/config.ini"
 
@@ -525,12 +525,12 @@ expect "face and fingerprint: the messages are in the order of the console" "$(g
 
 # A slow reader holds back only its own notice, the face is announced at once
 # (without init-message, which waits for both methods)
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 export PAM_TEST_TIMES="$T/pam_times"
 rm -f "$PAM_TEST_TIMES"
 scenario "slow reader" slow yes
 unset PAM_TEST_TIMES
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 init-message" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"
 at() { awk -F'\t' -v text="$1" '$2 == text { print $1; exit }' "$T/pam_times"; }
 expect "a slow reader: authenticated by the face" "$(result_of)" 0
 expect "a slow reader: the face is announced at once" "$([ "$(at "Facial authentication...")" -lt 300 ] && echo yes)" yes
@@ -575,14 +575,14 @@ wait_for_name org.boltgolt.howdy.authentication
 
 # The global timeout ends the wait for the finger. The fingerprint says that it was cancelled, the module
 # that the attempt has failed.
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 global-timeout=2" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so global-timeout=2" > "$CONFDIR/howdy-test"
 scenario "global timeout" wait no
 expect "the global timeout, a cancelled fingerprint: a failed attempt" "$(result_of)" 7
 
 # Two authentications of one program at the same time (two threads, as the lock screen has them): the success
 # of the face in one is not the success of the other, which waits for a finger until its timeout
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 face-auth=false global-timeout=5" > "$CONFDIR/howdy-finger"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 fingerprint=false" > "$CONFDIR/howdy-face"
+echo "auth required $PAM_DIR/pam_howdy.so face-auth=false global-timeout=5" > "$CONFDIR/howdy-finger"
+echo "auth required $PAM_DIR/pam_howdy.so fingerprint=false" > "$CONFDIR/howdy-face"
 echo wait > "$FPRINTD_MODE_FILE"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
@@ -591,7 +591,7 @@ OUT=$(LD_PRELOAD="$PRELOAD" PAM_TEST_PARALLEL=howdy-face timeout 30 "$PAM_DIR/pa
 expect "at the same time: the face authenticates its own" "$(grep '^PARALLEL' <<< "$OUT" | cut -d' ' -f2)" 0
 expect "at the same time: the other one is not authenticated by it" "$(result_of)" 7
 expect "at the same time: the program goes on" "$status" 0
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 init-message" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"
 
 # A reader that is stuck (it does not answer Claim) does not hold the end of the authentication: the face
 # is done, the thread of the fingerprint is asked to stop and gives its call up
@@ -679,7 +679,7 @@ wait "$pam_pid"
 OUT=$(cat "$T/pam_background.out")
 expect "fprintd replaced between two tries: not authenticated" "$([ "$(result_of)" != 0 ] && echo yes || echo no)" yes
 expect "fprintd replaced between two tries: the second try is not made" "$(grep -c '^VerifyStart$' "$FPRINTD_LOG")" 1
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 kill "$FPRINTD_PID" "$replacing_pid" 2> /dev/null || true
 wait "$FPRINTD_PID" "$replacing_pid" 2> /dev/null || true
 start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_fprintd.py"
@@ -724,7 +724,7 @@ sleep 2
 # A program whose conversation waits while its password prompt is open: the thread of the face is stuck with
 # its message when the finger matches. The prompt is ended first, then the threads are waited for. (Without
 # notices of the module, which would wait for the prompt, too.)
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay workaround=native detection-notice=false blank-lines=false" > "$CONFDIR/howdy-serial"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay workaround=native detection-notice=false blank-lines=false" > "$CONFDIR/howdy-serial"
 echo late-match > "$FPRINTD_MODE_FILE"
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
@@ -747,7 +747,7 @@ expect "and it does so at once" "$([ "$(awk '{print $3}' <<< "$CANCEL_OUT")" -lt
 
 # The face answers last when its daemon starts late, its notice comes after the one of the fingerprint,
 # set apart from it by a blank line like in the other order
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 echo wait > "$FPRINTD_MODE_FILE"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
@@ -765,17 +765,17 @@ with_options() {
 	run_pam
 }
 for value in true yes 1; do
-	with_options max-tries=1 "face-auth=$value"
+	with_options "face-auth=$value"
 	expect "face-auth=$value: the face authenticates" "$(result_of)" 0
 done
-with_options max-tries=1 face-auth=false
+with_options face-auth=false
 expect "face-auth=false: the face does not authenticate" "$([ "$(result_of)" != 0 ] && echo yes || echo no) $(has "Please look directly into the camera")" "yes no"
-with_options max-tries=1 no-confirmation=true
+with_options no-confirmation=true
 expect "no-confirmation=true: nobody is told who authenticated" "$(result_of) $(has "Face authenticated as")" "0 no"
-with_options max-tries=1 no-confirmation=false
+with_options no-confirmation=false
 expect "no-confirmation=false: the user is told" "$(result_of) $(has "Face authenticated as")" "0 yes"
 # A number that can not be read leaves the one of the config file, the program goes on
-for option in max-tries=abc face-auth:max-tries= fingerprint:max-tries=99999999999 password:max-tries=x password:max-enter-tries=y; do
+for option in face-auth:max-tries= fingerprint:max-tries=99999999999 password:max-tries=x password:max-enter-tries=y; do
 	with_options "$option"
 	expect "$option: the program goes on, the face authenticates" "$(result_of)" 0
 done
@@ -805,28 +805,28 @@ cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
 export PAM_TEST_UNIX_ARGS="$T/pam_unix.args"
 rm -f "$PAM_TEST_UNIX_ARGS"
-with_options max-tries=1 password password:nodelay password:max-tries=1 password:nullok password:authtok_type=HOWDY
+with_options password password:nodelay password:max-tries=1 password:nullok password:authtok_type=HOWDY
 expect "the options after password: reach pam_unix" "$(tr '\n' ' ' < "$PAM_TEST_UNIX_ARGS" || true)" "nullok authtok_type=HOWDY nodelay "
 unset PAM_TEST_UNIX_ARGS
 # The face authenticates during the delay after a wrong password: the password is not asked for again, and
 # the delay is not waited for
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
-with_options max-tries=1 password password:delay=20s password:max-tries=3 workaround=off
+with_options password password:delay=20s password:max-tries=3 workaround=off
 expect "the face wins during the delay: authenticated" "$(result_of)" 0
 expect "the face wins during the delay: asked for the password once" "$(grep -c '^MSG 1:' <<< "$OUT" || true)" 1
 expect "the face wins during the delay: the delay is not waited for" "$([ "$SECONDS_TAKEN" -lt 8 ] && echo yes || echo "$SECONDS_TAKEN s")" yes
 # The module after this one does not get the wrong password
-printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so max-tries=1 password password:delay=20s password:max-tries=3 workaround=off" \
+printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so password password:delay=20s password:max-tries=3 workaround=off" \
 	"$PAM_DIR/fake_pam_unix.so show_authtok" > "$CONFDIR/howdy-test"
 run_pam
 expect "the face wins during the delay: the next module gets no password" "$(result_of) $(grep -o 'AUTHTOK [a-z]*' <<< "$OUT" || true)" "0 AUTHTOK unset"
 # The same when the face wins after the last try has failed, and while the prompt is still open
-printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay password:max-tries=1 workaround=off" \
+printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so password password:nodelay password:max-tries=1 workaround=off" \
 	"$PAM_DIR/fake_pam_unix.so show_authtok" > "$CONFDIR/howdy-test"
 run_pam
 expect "the face wins after the last try: the next module gets no password" "$(result_of) $(grep -o 'AUTHTOK [a-z]*' <<< "$OUT" || true)" "0 AUTHTOK unset"
-printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay password:max-tries=3 workaround=off" \
+printf 'auth required %s\n' "$PAM_DIR/pam_howdy.so password password:nodelay password:max-tries=3 workaround=off" \
 	"$PAM_DIR/fake_pam_unix.so show_authtok" > "$CONFDIR/howdy-test"
 rm -f "$T/answer_prompt"
 watch_face
@@ -847,7 +847,7 @@ start=${EPOCHREALTIME/[.,]/}
 PAM_TEST_PROMPT_FAIL=1 with_options face-auth=false fingerprint=false password password:nodelay password:max-tries=1
 took=$(((${EPOCHREALTIME/[.,]/} - start) / 1000))
 expect "a prompt that fails at the last try: no pause" "$(grep -c '^MSG 1:' <<< "$OUT" || true) $([ "$took" -lt 900 ] && echo at-once || echo "$took ms")" "1 at-once"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- the workaround with an Enter press"
 # fake_uinput.so stands in for the virtual keyboard
@@ -857,7 +857,7 @@ with_keyboard() {
 	local state=$1
 	shift
 	rm -f "$PAM_TEST_UINPUT_LOG"
-	PAM_TEST_UINPUT=$state with_options max-tries=1 workaround=input "$@"
+	PAM_TEST_UINPUT=$state with_options workaround=input "$@"
 	PRESSES=$(grep -c ENTER "$PAM_TEST_UINPUT_LOG" 2> /dev/null || true)
 	PRESSES=${PRESSES:-0}
 }
@@ -872,14 +872,14 @@ expect "no prompt that is open any more: authenticated, no press" "$(result_of) 
 with_keyboard fail password password:nodelay password:max-tries=1
 expect "the device can not be created: the program goes on" "$(result_of)" 0
 unset PAM_TEST_UINPUT_LOG
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- a remote session is skipped"
 # The environment can be changed by the user, the login session of logind can not
 echo no-prints > "$FPRINTD_MODE_FILE"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 run_pam
 expect "a local session: the face authenticates" "$(result_of)" 0
 SSH_TTY_OLD=/dev/pts/9 SSH_CLIENT_CONFIG=x run_pam
@@ -891,10 +891,10 @@ expect "ssh in the environment: nothing is said" "$(grep -c '^MSG' <<< "$OUT" ||
 HOWDY_TEST_REMOTE=1 run_pam
 expect "remote session of logind, the environment is clean: skipped" "$(result_of)" 6
 expect "remote session of logind: nothing is said" "$(grep -c '^MSG' <<< "$OUT" || true)" 0
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 abort-if-ssh=false" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so abort-if-ssh=false" > "$CONFDIR/howdy-test"
 HOWDY_TEST_REMOTE=1 run_pam
 expect "abort-if-ssh=false: the remote session is not skipped" "$(result_of)" 0
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- the lists of users"
 # Spaces and quotes do not keep a name from being found. An ignored module is 6, see above
@@ -931,7 +931,7 @@ echo "--- the password prompt comes first"
 # The prompt is printed by the password task, the notices by the module. Without a wait between them the
 # order depends on which is faster, so it is tried more than once.
 echo wait > "$FPRINTD_MODE_FILE"
-echo "auth required $PAM_DIR/pam_howdy.so max-tries=1 password password:nodelay" > "$CONFDIR/howdy-test"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay" > "$CONFDIR/howdy-test"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
 prompt_first=0

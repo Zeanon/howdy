@@ -11,7 +11,6 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
-#include <initializer_list>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -128,15 +127,13 @@ inline void check_tries(long value) {
 	}
 }
 
-// A number of tries of an option of the module, for each of `targets`. One that can not be read leaves them as
-// they were and is said in the log, the exception of std::stoi() would end the program that uses PAM.
-inline void read_tries(const std::string& str, std::initializer_list<unsigned int*> targets) {
+// A number of tries of an option of the module. One that can not be read leaves `tries` as it was and is said
+// in the log, the exception of std::stoi() would end the program that uses PAM.
+inline void read_tries(const std::string& str, unsigned int& tries) {
 	try {
 		const int value = std::stoi(str);
 		check_tries(value);
-		for (auto* tries : targets) {
-			*tries = static_cast<unsigned>(value);
-		}
+		tries = static_cast<unsigned>(value);
 	} catch (const std::logic_error&) {
 		howdy_log(LOG_WARNING, "The number of tries '%s' is not a number that can be read", str.c_str());
 	}
