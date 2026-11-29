@@ -1,6 +1,6 @@
 [Service]
-ProtectHome=no
+# pam_howdy.so presses Enter through /dev/uinput (workaround=input), nothing else of the
+# sandbox of the helper is opened: the camera and the windows belong to the services
 PrivateDevices=yes
 DeviceAllow=/dev/uinput rw
-BindPaths=/tmp/.X11-unix
-BindPaths=/dev
+BindPaths=-/dev/uinput
