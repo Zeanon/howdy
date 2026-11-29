@@ -116,9 +116,9 @@ All entries that change the configuration need root.
 
 ### Enable/Disable Howdy
 
-`E` provides two choices (disabling needs root):
+`E` provides two choices (both need root):
 1. **Disable completely** - Turn off Howdy for all authentication
-2. **Enable Howdy** - Instructions to re-enable via config file
+2. **Enable Howdy** - Turn face authentication on again
 
 ## Technical Details
 
