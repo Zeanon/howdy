@@ -105,7 +105,7 @@ def execute(
 		print("Installed rubberstamps: " + ", ".join(installed_stamps))
 
 	# Get the rules defined in the config
-	raw_rules = config.get("rubberstamps", "stamp_rules")
+	raw_rules = config.get("rubberstamps", "stamp_rules", fallback="")
 	rules = raw_rules.split("\n")
 
 	# All rules are read before the first stamp runs: nobody is asked to nod for an

@@ -264,6 +264,10 @@ E "a value that is no number denies" NO_MATCH
 start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 1.2.3s faildeadly"
 E "a timeout that is no number denies" NO_MATCH
 
+# Only what the config file describes runs: no rules, no stamp
+start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true
+E "rubber stamps without rules: none runs" SUCCESS
+
 # A unit that is not known is not read as seconds, minutes are minutes
 start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 1x faildeadly"
 E "a timeout with an unknown unit denies" NO_MATCH

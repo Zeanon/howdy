@@ -1100,6 +1100,17 @@ for rotation, name, shape, mark in (
 	stamp.sleep = lambda seconds: None
 	check(f"blinking IR, the frames {name}: a nod is seen", stamp.run(), True)
 
+print("--- rubber stamps that are enabled without rules")
+check(
+	"none runs",
+	rubberstamps.execute(
+		read_config(text="[rubberstamps]\nenabled = true\n"),
+		lambda **kwargs: None,
+		dict.fromkeys(("video_capture", "face_detector", "pose_predictor", "clahe")),
+	),
+	True,
+)
+
 print("--- the default config behind the config file")
 config = read_config(text="[face_authentication]\ncertainty = 90\n")
 check(
@@ -1128,8 +1139,6 @@ check(
 # Every option that is read has to be in the default config, else it is empty or off
 # without anybody noticing. These are meant to be so.
 UNSET = {
-	("core", "blacklist"),
-	("core", "whitelist"),
 	("core", "init_message"),
 	# The name the PAM module has read before global_timeout
 	("core", "timeout"),

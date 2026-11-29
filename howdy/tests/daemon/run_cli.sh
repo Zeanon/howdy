@@ -398,6 +398,14 @@ expect "set replaces all lines of a value" "$(tr '\n' '|' < "$T/etc/config.ini")
 cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"
 
+# Options that are empty by default have a line too, so that they can be set
+for option in whitelist blacklist stamp_rules; do
+	run as_root "$HOWDY" set "$option" somebody
+	expect "set $option on the default config" "$output $(grep -c "^$option = somebody$" "$T/etc/config.ini")" "Config option updated 1"
+done
+cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
+chmod 640 "$T/etc/config.ini"
+
 # The editor and systemctl are stand-ins, the real service must not be restarted
 mkdir -p "$T/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$T" > "$T/bin/systemctl"
