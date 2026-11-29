@@ -399,7 +399,7 @@ cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"
 
 # Options that are empty by default have a line too, so that they can be set
-for option in whitelist blacklist stamp_rules; do
+for option in whitelist blacklist stamp_rules brightness init_message; do
 	run as_root "$HOWDY" set "$option" somebody
 	expect "set $option on the default config" "$output $(grep -c "^$option = somebody$" "$T/etc/config.ini")" "Config option updated 1"
 done

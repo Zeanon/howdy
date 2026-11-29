@@ -1137,11 +1137,7 @@ check(
 )
 
 # Every option that is read has to be in the default config, else it is empty or off
-# without anybody noticing. These are meant to be so.
-UNSET = {
-	("core", "init_message"),
-	("video", "brightness"),
-}
+# without anybody noticing, and howdy set does not find it
 read = re.compile(r'\b(?:get\w*)\(\s*(?:"(\w+)"|(fa)),\s*"(\w+)"')
 howdy_dir = os.path.abspath(os.path.join(SOURCE_DIR, "..", ".."))
 sources = [
@@ -1163,7 +1159,7 @@ check(
 	"each of them is in the default config",
 	sorted(
 		option
-		for option in options - UNSET
+		for option in options
 		if not defaults.has_option(*option) and option != ("video", "device_fps")
 	),
 	[],
