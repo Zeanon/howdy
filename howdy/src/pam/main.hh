@@ -90,21 +90,28 @@ inline std::chrono::seconds str_to_seconds(const std::string_view& str, const ch
 		return std::chrono::seconds{0};
 	}
 
+	// Spaces between the number and its unit are fine, and so are capitals
+	const auto* unit_start = ptr;
+	while (unit_start != last && (*unit_start == ' ' || *unit_start == '\t')) {
+		++unit_start;
+	}
+
 	// What the config file documents (and seconds). Everything else is still read as it always was, a value that
 	// was refused now could lock somebody out, but it is said in the log
 	static constexpr std::array<std::string_view, 17> UNITS{"",		  "s",		 "sec", "secs", "second", "seconds", "m",	"min", "mins",
 															"minute", "minutes", "h",	"hour", "hours",  "d",		 "day", "days"};
-	const std::string_view unit(ptr, static_cast<size_t>(last - ptr));
+	std::string unit(unit_start, last);
+	std::transform(unit.begin(), unit.end(), unit.begin(), ::tolower);
 	if (std::ranges::find(UNITS, unit) == UNITS.end() || (value < 0 && !(value == -1 && unit.empty()))) {
 		howdy_log(
 			LOG_WARNING, "The %s '%.*s' is not valid, only -1 or a positive number with s, m, h or d is", setting, static_cast<int>(str.size()), str.data());
 	}
 
-	if (ptr == last) {
+	if (unit.empty()) {
 		return std::chrono::seconds{static_cast<unsigned>(value)};
 	}
 
-	switch (*ptr) {
+	switch (unit.front()) {
 		// (in 64 bits, the hours of many days do not fit into an unsigned)
 		case 'd': return std::chrono::hours{std::int64_t{static_cast<unsigned>(value)} * 24};
 		case 'h': return std::chrono::hours{static_cast<unsigned>(value)};

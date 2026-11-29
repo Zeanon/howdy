@@ -17,9 +17,9 @@ inline const char* S(const char* text) noexcept {
 	return text;
 }
 
-// Parse a timeout like "4", "4s", "2m", "30min", "1h" or "1d" into seconds.
-// Only the first character after the number is interpreted as unit, like the
-// Python implementation. Throws std::invalid_argument on malformed input.
+// Parse a duration like "4", "4s", "2 m", "30min", "1h" or "1 day" into seconds. The units are the
+// ones the config file documents, like in the Python implementation. Throws std::invalid_argument
+// on anything else: a unit that is not known must not be read as seconds.
 long long str_to_seconds(const std::string& value);
 
 bool str_to_bool(const std::string& value);

@@ -1,4 +1,5 @@
 import os
+import re
 import cv2
 import pwd
 import sys
@@ -61,26 +62,25 @@ class HowdyStatus(StrEnum):
 	KeepAliveTimeout = "KEEPALIVE_TIMEOUT"
 
 
+# The units of a duration that the config file documents, in seconds
+TIME_UNITS = {
+	**dict.fromkeys(("", "s", "sec", "secs", "second", "seconds"), 1),
+	**dict.fromkeys(("m", "min", "mins", "minute", "minutes"), 60),
+	**dict.fromkeys(("h", "hour", "hours"), 3600),
+	**dict.fromkeys(("d", "day", "days"), 86400),
+}
+
+
 def str_to_seconds(timestring):
+	"""The seconds of a duration like 4, 4s, 2 m or 1 day. A ValueError for anything
+	else: a unit that is not known must not be read as seconds."""
 	if not isinstance(timestring, str):
 		return timestring
 
-	i = 1 if timestring[0] == "-" else 0
-	while i < len(timestring) and timestring[i].isdigit():
-		i += 1
-
-	timeout = int(timestring[:i])
-	if i == len(timestring):
-		return timeout
-
-	unit = timestring[i]
-	if unit == "d":
-		return timeout * 86400
-	if unit == "h":
-		return timeout * 3600
-	if unit == "m":
-		return timeout * 60
-	return timeout
+	match = re.fullmatch(r"(-?[0-9]+)\s*([a-z]*)", timestring, re.IGNORECASE)
+	if not match or match.group(2).lower() not in TIME_UNITS:
+		raise ValueError(f"Invalid duration: '{timestring}'")
+	return int(match.group(1)) * TIME_UNITS[match.group(2).lower()]
 
 
 def str_to_bool(boolstring):
@@ -299,9 +299,20 @@ class HowdyAuthenticator:
 			"snapshots", "save_successful", fallback=False
 		)
 		# How long and how many snapshots are kept, zero means no limit
-		self.snapshot_max_age = max(
-			0, str_to_seconds(self.config.get("snapshots", "retention", fallback="7d"))
-		)
+		try:
+			self.snapshot_max_age = max(
+				0,
+				str_to_seconds(
+					self.config.get("snapshots", "retention", fallback="7d")
+				),
+			)
+		except ValueError as exc:
+			# Nothing is deleted for its age on a guess
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				f"No snapshot is deleted for its age, retention can not be read: {exc}",
+			)
+			self.snapshot_max_age = 0
 		self.snapshot_max_count = max(
 			0, self.config.getint("snapshots", "max_snapshots", fallback=100)
 		)

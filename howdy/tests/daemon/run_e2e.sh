@@ -155,6 +155,11 @@ expect "an old snapshot is deleted when the daemon starts" "$(find "$T/log/snaps
 cp "$T/impostor.dat" "$MODEL"
 for _ in 1 2 3; do E "foreign face, the snapshot is saved" TIMEOUT; done
 expect "only the newest two snapshots are kept" "$(find "$T/log/snapshots" -name '*.jpg' | wc -l)" 2
+touch -d "30 days ago" "$T/log/snapshots/20200101T000000.jpg"
+start_daemon "${NOLIVE[@]}" "snapshots.retention=2w"
+expect "a retention that can not be read deletes nothing" "$(find "$T/log/snapshots" -name '*.jpg' | wc -l)" 3
+start_daemon "${NOLIVE[@]}" "snapshots.retention=7 d" "face_authentication.timeout=1 min"
+expect "a space before the unit: seven days, not seven seconds" "$(find "$T/log/snapshots" -name '*.jpg' | wc -l)" 2
 
 echo "--- dlib HOG, liveness enabled"
 start_daemon

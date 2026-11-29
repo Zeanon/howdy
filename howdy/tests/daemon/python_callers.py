@@ -1090,6 +1090,27 @@ for rotation, name, shape, mark in (
 	stamp.sleep = lambda seconds: None
 	check(f"blinking IR, the frames {name}: a nod is seen", stamp.run(), True)
 
+print("--- durations of the config")
+
+
+def seconds(text):
+	try:
+		return auth_module.str_to_seconds(text)
+	except ValueError:
+		return "refused"
+
+
+check(
+	"the documented units",
+	[seconds(t) for t in ("-1", "30", "4s", "2 m", "30 min", "1H", "7 days")],
+	[-1, 30, 4, 120, 1800, 3600, 604800],
+)
+check(
+	"others are not read as seconds",
+	[seconds(t) for t in ("2w", "7 d x", "1.5h", "", "d")],
+	["refused"] * 5,
+)
+
 print("--- the daemon loads a changed config")
 daemon = object.__new__(auth_module.HowdyAuthenticator)
 loaded = []

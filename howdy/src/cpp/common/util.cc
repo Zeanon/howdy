@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <syslog.h>
@@ -34,16 +35,16 @@ long long str_to_seconds(const std::string& value) {
 	}
 	const long long timeout = std::stoll(number);
 
-	if (i == value.size()) {
-		return timeout;
+	static const std::map<std::string, long long> UNITS{{"", 1},		{"s", 1},		 {"sec", 1},   {"secs", 1},	   {"second", 1},	{"seconds", 1},
+														{"m", 60},		{"min", 60},	 {"mins", 60}, {"minute", 60}, {"minutes", 60}, {"h", 3600},
+														{"hour", 3600}, {"hours", 3600}, {"d", 86400}, {"day", 86400}, {"days", 86400}};
+	std::string unit = trim(value.substr(i), " \t");
+	std::transform(unit.begin(), unit.end(), unit.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	const auto factor = UNITS.find(unit);
+	if (factor == UNITS.end()) {
+		throw std::invalid_argument("Invalid time unit in '" + value + "'");
 	}
-
-	switch (value[i]) {
-		case 'd': return timeout * 86400;
-		case 'h': return timeout * 3600;
-		case 'm': return timeout * 60;
-		default: return timeout;
-	}
+	return timeout * factor->second;
 }
 
 bool str_to_bool(const std::string& value) {
