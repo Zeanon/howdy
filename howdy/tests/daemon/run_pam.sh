@@ -807,6 +807,14 @@ with_options
 expect "a timeout is said" "$(result_of) $(has "Face authentication timeout reached")" "11 yes"
 with_options timeout-notice=false face-auth:max-tries=2
 expect "timeout-notice=false: no timeout is said" "$(result_of) $(has "Face authentication timeout reached")" "11 no"
+# A face that a rubber stamp denies is no timeout
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 1s failsafe"
+chmod 644 "$T/etc/config.ini"
+with_options timeout-notice=false face-auth:max-tries=2
+expect "a stamp denies: said so, and not a timeout" \
+	"$(result_of) $(has "Face authentication denied, please try again") $(has "Face authentication denied") $(has "timeout reached")" "11 yes yes no"
 cp "$T/config.ini.saved" "$T/etc/config.ini"
 # The options after "password:" go to pam_unix, with the ones the module adds
 cp "$T/impostor.dat" "$MODEL"

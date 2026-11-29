@@ -501,7 +501,10 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 				"(attempt %d/%s)",
 				retries, tries_limit(max_tries).c_str());
 			const bool again = retries < max_tries;
-			if (timeout_notice) {
+			// The daemon says NO_MATCH when a rubber stamp denies a face that it knows, that is no timeout
+			if (result_ == Result::NoMatch) {
+				conv_function(PAM_ERROR_MSG, again ? S("Face authentication denied, please try again") : S("Face authentication denied"));
+			} else if (timeout_notice) {
 				conv_function(PAM_ERROR_MSG, again ? S("Face authentication timeout reached, please try again") : S("Face authentication timeout reached"));
 			}
 			if (!again) {
