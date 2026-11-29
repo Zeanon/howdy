@@ -405,6 +405,10 @@ for option in whitelist blacklist stamp_rules; do
 done
 cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"
+run as_root "$HOWDY" set blacklist alice, bob
+expect "set, a value that is not in quotes: exit code" "$code" 1
+expect_contains "set says how to write it" "$output" 'howdy set blacklist "alice, bob"'
+expect "set, nothing of it is written" "$(cmp "$CONFIG_TEMPLATE" "$T/etc/config.ini" && echo same)" same
 
 # The editor and systemctl are stand-ins, the real service must not be restarted
 mkdir -p "$T/bin"

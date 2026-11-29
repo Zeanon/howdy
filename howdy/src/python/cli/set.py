@@ -26,6 +26,14 @@ if len(builtins.howdy_args.arguments) < 2:
 	print("\n\thowdy set certainty 3\n")
 	sys.exit(1)
 
+# The rest of a value that is not in quotes would be lost, names of a blacklist for
+# example
+if len(builtins.howdy_args.arguments) > 2:
+	name, *values = builtins.howdy_args.arguments
+	print(S("Too many arguments, a value with spaces has to be in quotes:"))
+	print(f'\n\thowdy set {name} "{" ".join(values)}"\n')
+	sys.exit(1)
+
 # Get the name and value from the cli
 set_name = builtins.howdy_args.arguments[0]
 set_value = builtins.howdy_args.arguments[1]

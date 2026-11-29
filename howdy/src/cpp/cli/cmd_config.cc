@@ -374,6 +374,16 @@ int run_set(const Options& options, const std::vector<std::string>& original_arg
 		reason += "\n\thowdy set certainty 3\n";
 		throw CliError(reason);
 	}
+	// The rest of a value that is not in quotes would be lost, names of a blacklist for example
+	if (options.arguments.size() > 2) {
+		std::string values = options.arguments[1];
+		for (std::size_t i = 2; i < options.arguments.size(); ++i) {
+			values += " " + options.arguments[i];
+		}
+		std::string reason = S("Too many arguments, a value with spaces has to be in quotes:\n");
+		reason += "\n\thowdy set " + options.arguments[0] + " \"" + values + "\"\n";
+		throw CliError(reason);
+	}
 
 	// Get the name and value from the cli
 	const std::string& name = options.arguments[0];

@@ -1284,6 +1284,26 @@ with open(CONFIG) as handle:
 		"end_report = false\n",
 	)
 
+print("--- howdy set takes one value")
+with open(CONFIG, "w") as handle:
+	handle.write("[core]\nblacklist =\n")
+sys.modules.pop("howdy.cli.set", None)
+original_geteuid, os.geteuid = os.geteuid, lambda: 0
+builtins.howdy_args = types.SimpleNamespace(arguments=["blacklist", "alice,", "bob"])
+try:
+	importlib.import_module("howdy.cli.set")
+	code = 0
+except SystemExit as exc:
+	code = exc.code
+finally:
+	os.geteuid = original_geteuid
+with open(CONFIG) as handle:
+	check(
+		"a value that is not in quotes is refused",
+		(code, handle.read()),
+		(1, "[core]\nblacklist =\n"),
+	)
+
 print("--- several people in the picture (Python daemon)")
 
 
