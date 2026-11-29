@@ -61,8 +61,8 @@ fetch() {
     verify "$2.part" "$3"
     mv -f -- "$2.part" "$2"
 }
-# What a download that broke off has left
-trap 'rm -f -- "$SCRIPT_DIR"/*.part' EXIT
+# What a download or a conversion that broke off has left
+trap 'rm -f -- "$SCRIPT_DIR"/*.part "$SCRIPT_DIR"/damo-flir.part.* "$SCRIPT_DIR/damo-flir.onnx"' EXIT
 
 echo "Downloading OpenVINO face detection model (FP16)..."
 fetch \

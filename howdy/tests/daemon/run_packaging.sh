@@ -65,6 +65,15 @@ if unshare -r true 2> /dev/null; then
 	expect "without the Python package the script ends well" "$?" 0
 	expect "it says what is missing" "$(grep -c 'damo-flir was not converted' "$OV/log")" 1
 	expect "the other models are there" "$(cd "$OV/models" && ls *.xml *.bin | wc -l)" 8
+	# A conversion that breaks off after it has made its files
+	printf '#!/bin/sh\n[ "$1" = -c ] && exit 0\neval "out=\\${$#}"\necho x > "$out"\necho x > "${out%%.xml}.bin"\nexit 1\n' > "$OV/bin/python-broken"
+	chmod +x "$OV/bin/python-broken"
+	sed -e "s|@openvino_cache_dir@|$OV/cache|" -e "s|@python_path@|$OV/bin/python-broken|g" \
+		"$REPOSITORY/howdy/assets/openvino-models/install.sh.in" > "$OV/models/install.sh"
+	BREAK_AT=nothing PATH="$OV/bin:$PATH" unshare -r bash "$OV/models/install.sh" > "$OV/log" 2>&1
+	expect "a conversion that breaks off fails" "$([ $? = 0 ] && echo no || echo yes)" yes
+	expect "nothing of it is left" "$(cd "$OV/models" && ls damo-flir* 2> /dev/null)" ""
+
 	echo "--- the download of the dlib models"
 	DLIB="$WORK_DIR/dlib"
 	rm -rf "$DLIB"
