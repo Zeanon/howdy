@@ -169,7 +169,7 @@ class Authenticator {
 	double micromotion_threshold_ = 0.03;
 	bool use_texture_detection_ = true;
 	int texture_detection_buffer_size_ = 5;
-	double texture_threshold_ = 35.0;
+	double texture_threshold_ = 22.5;
 	bool use_similarity_detection_ = true;
 	int similarity_detection_buffer_size_ = 8;
 	double identical_threshold_ = 0.9975;

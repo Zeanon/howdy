@@ -239,7 +239,7 @@ void Authenticator::read_config() {
 
 	use_texture_detection_ = config_.get_bool(fa, "texture_detection", true);
 	texture_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "texture_detection_buffer_size", 5));
-	texture_threshold_ = config_.get_float(fa, "texture_threshold", 35.0);
+	texture_threshold_ = config_.get_float(fa, "texture_threshold", 22.5);
 
 	use_similarity_detection_ = config_.get_bool(fa, "similarity_detection", true);
 	similarity_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "similarity_detection_buffer_size", 8));

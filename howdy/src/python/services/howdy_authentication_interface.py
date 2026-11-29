@@ -353,7 +353,7 @@ class HowdyAuthenticator:
 			"face_authentication", "texture_detection_buffer_size", fallback=5
 		)
 		self.texture_threshold = self.config.getfloat(
-			"face_authentication", "texture_threshold", fallback=35.0
+			"face_authentication", "texture_threshold", fallback=22.5
 		)
 
 		self.use_similarity_detection = self.config.getboolean(

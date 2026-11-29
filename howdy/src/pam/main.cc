@@ -287,10 +287,10 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 
 		fingerprint = config.GetBoolean("fingerprint", "enable", false);
 		fingerprint_timeout = str_to_seconds(config.GetString("fingerprint", "timeout", "30s"), "fingerprint timeout");
-		max_fingerprint_tries = config_tries(config.GetInteger("fingerprint", "max_tries", 3));
+		max_fingerprint_tries = config_tries(config.GetInteger("fingerprint", "max_tries", 1));
 
 		password = config.GetBoolean("password", "enable", false);
-		max_password_tries = config_tries(config.GetInteger("password", "max_tries", 3));
+		max_password_tries = config_tries(config.GetInteger("password", "max_tries", 1));
 		max_enter_tries = config_tries(config.GetInteger("password", "max_enter_tries", 5));
 		bool password_nodelay = config.GetBoolean("password", "nodelay", false);
 		std::chrono::seconds password_delay = str_to_delay(config.GetString("password", "delay", "2s"), "password delay");
