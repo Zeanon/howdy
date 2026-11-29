@@ -121,13 +121,6 @@ class VideoCapture:
 				frame = self._scale_raw(frame)
 			return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR), frame
 
-		# Single channel frames come from grayscale or raw formats, see the
-		# pixel_format option. Deeper than 8 bits gets scaled down first.
-		if frame.ndim == 2:
-			if frame.dtype != np.uint8:
-				frame = self._scale_raw(frame)
-			return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR), frame
-
 		try:
 			# Convert from color to grayscale
 			# First processing of frame, so frame errors show up here
