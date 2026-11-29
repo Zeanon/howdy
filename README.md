@@ -373,11 +373,7 @@ Unlike `config.ini`, changes of the service only count after a restart:
 sudo systemctl restart howdy-authentication.service
 ```
 
-If you want to use polkit prompts (e.g. for the lock screen on some desktops), also add `additional/polkit-service.override` to the polkit agent helper:
-
-```
-sudo systemctl edit polkit-agent-helper@.service
-```
+Polkit prompts (e.g. for the lock screen on some desktops) need nothing more: the installation puts a drop-in for `polkit-agent-helper@.service` that gives it `/dev/uinput`, which `workaround=input` presses Enter with (meson option `install_polkit_dropin`). It is `10-howdy.conf` in `polkit-agent-helper@.service.d` below the system unit directory of systemd, and counts after `sudo systemctl daemon-reload`.
 
 `additional/install-additional.sh` installs optional PAM files for KDE's fingerprint prompt and polkit. It asks before changing anything and offers to back up existing files.
 
