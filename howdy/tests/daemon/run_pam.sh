@@ -332,14 +332,12 @@ run_pam
 expect "no daemon, a global timeout: a failed attempt" "$(result_of)" 7
 expect "no daemon, a global timeout: it ends the wait for the notices" "$([ "$SECONDS_TAKEN" -lt 8 ] && echo yes || echo no)" yes
 echo "auth required $PAM_DIR/pam_howdy.so max-tries=1" > "$CONFDIR/howdy-test"
-# The same from the config file, with the documented name and with the one that was read before
+# The same from the config file
 cp "$T/etc/config.ini" "$T/config.ini.saved"
-for key in global_timeout timeout; do
-	"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" "core.$key=3"
-	chmod 644 "$T/etc/config.ini"
-	run_pam
-	expect "$key in the config file: a failed attempt after it" "$(result_of) $([ "$SECONDS_TAKEN" -lt 8 ] && echo in-time)" "7 in-time"
-done
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" "core.global_timeout=3"
+chmod 644 "$T/etc/config.ini"
+run_pam
+expect "global_timeout in the config file: a failed attempt after it" "$(result_of) $([ "$SECONDS_TAKEN" -lt 8 ] && echo in-time)" "7 in-time"
 cp "$T/config.ini.saved" "$T/etc/config.ini"
 start_background "$T/daemon"
 DAEMON_PID=$BACKGROUND_PID

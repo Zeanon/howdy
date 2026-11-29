@@ -278,9 +278,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		whitelist = split_string(config.get("core", "whitelist"), ',');
 		blacklist = split_string(config.get("core", "blacklist"), ',');
 
-		// "timeout" is the name the module has read before, it still goes first where it is set
-		const std::string old_timeout = config.get("core", "timeout");
-		global_timeout = str_to_seconds(old_timeout.empty() ? config.get_non_empty("core", "global_timeout") : old_timeout, "global timeout");
+		global_timeout = str_to_seconds(config.get_non_empty("core", "global_timeout"), "global timeout");
 
 		face_auth = config.get_bool("face_authentication", "enable");
 		max_face_auth_tries = config_tries(config.get_int("face_authentication", "max_tries"));

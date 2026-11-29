@@ -1140,8 +1140,6 @@ check(
 # without anybody noticing. These are meant to be so.
 UNSET = {
 	("core", "init_message"),
-	# The name the PAM module has read before global_timeout
-	("core", "timeout"),
 	("video", "brightness"),
 }
 read = re.compile(r'\b(?:get\w*)\(\s*(?:"(\w+)"|(fa)),\s*"(\w+)"')
