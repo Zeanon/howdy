@@ -709,13 +709,12 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				}
 				convar.notify_one();
 			};
-			FaceAuthenticator::Result rc = face_authenticator->authenticate(conv_function, on_scanning, static_cast<int>(max_face_auth_tries));
+			FaceAuthenticator::Result rc = face_authenticator->authenticate(conv_function, on_scanning, static_cast<int>(max_face_auth_tries), timeout_notice);
 
 			// A daemon that is lost is the failure of this method, the others go on. Only a cancel (another method
 			// won, a password was typed) or a signal ends the authentication.
 			bool terminated = (rc == FaceAuthenticator::Result::Cancelled || terminate);
 
-			bool timed_out = false;
 			{
 				std::unique_lock<std::mutex> lock(mutx);
 
@@ -732,16 +731,10 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 						confirmation_type = ConfirmationType::Howdy;
 					} else if (terminated) {
 						confirmation_type = ConfirmationType::Terminated;
-					} else if (rc == FaceAuthenticator::Result::Timeout && timeout_notice) {
-						timed_out = true;
 					}
 				}
 			}
 			convar.notify_one();
-			// Without the mutex: the conversation of the program may wait, the other methods must not
-			if (timed_out) {
-				conv_function(PAM_ERROR_MSG, S("Face authentication timeout reached"));
-			}
 			return howdy_status_code;
 		});
 		howdy_task_ptr = &howdy_task;

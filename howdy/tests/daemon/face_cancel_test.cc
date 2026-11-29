@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(argv[2])));
 		authenticator.cancel();
 	});
-	const auto result = authenticator.authenticate([](int, const char*) { return 0; }, [] {}, 1);
+	const auto result = authenticator.authenticate([](int, const char*) { return 0; }, [] {}, 1, true);
 	const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 	canceller.join();
 	std::printf("RESULT %s %ld\n", result == FaceAuthenticator::Result::Cancelled ? "cancelled" : "other", static_cast<long>(took));

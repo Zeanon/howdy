@@ -800,6 +800,14 @@ with_options face-auth=false
 expect "max_tries=-1 in the config file: the finger authenticates" "$(result_of)" 0
 echo no-prints > "$FPRINTD_MODE_FILE"
 cp "$T/config.ini.saved" "$T/etc/config.ini"
+# A timeout is only said with timeout_notice
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+with_options
+expect "a timeout is said" "$(result_of) $(has "Face authentication timeout reached")" "11 yes"
+with_options timeout-notice=false face-auth:max-tries=2
+expect "timeout-notice=false: no timeout is said" "$(result_of) $(has "Face authentication timeout reached")" "11 no"
+cp "$T/config.ini.saved" "$T/etc/config.ini"
 # The options after "password:" go to pam_unix, with the ones the module adds
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"

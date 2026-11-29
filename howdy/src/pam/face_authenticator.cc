@@ -456,8 +456,8 @@ void FaceAuthenticator::process_events(const std::function<void()>& on_scanning)
 	}
 }
 
-FaceAuthenticator::Result
-FaceAuthenticator::authenticate(const std::function<int(int, const char*)>& conv_function, const std::function<void()>& on_scanning, int max_tries) {
+FaceAuthenticator::Result FaceAuthenticator::authenticate(
+	const std::function<int(int, const char*)>& conv_function, const std::function<void()>& on_scanning, int max_tries, bool timeout_notice) {
 	result_ = Result::Error;
 	scanning_notified_ = false;
 
@@ -500,10 +500,11 @@ FaceAuthenticator::authenticate(const std::function<int(int, const char*)>& conv
 				"Face authentication failed "
 				"(attempt %d/%s)",
 				retries, tries_limit(max_tries).c_str());
-			if (retries < max_tries) {
-				conv_function(PAM_ERROR_MSG, S("Face authentication timeout reached, please try again"));
-			} else {
-				conv_function(PAM_ERROR_MSG, S("Face authentication timeout reached"));
+			const bool again = retries < max_tries;
+			if (timeout_notice) {
+				conv_function(PAM_ERROR_MSG, again ? S("Face authentication timeout reached, please try again") : S("Face authentication timeout reached"));
+			}
+			if (!again) {
 				result_ = Result::MaxTries;
 			}
 			sleep_unless_cancelled(NO_MATCH_WAIT_TIME);
