@@ -1,11 +1,11 @@
 #include "main.hh"
 
 #include "enter_device.hh"
+#include "layered_ini.hh"
 #include "log.hh"
 #include "optional_task.hh"
 #include "translate.hh"
 
-#include <INIReader.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -250,51 +250,52 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			howdy_log(LOG_ERR, "Skipped authentication, the configuration file is empty or still being written");
 			return PAM_IGNORE;
 		}
-		const INIReader config(config_content->data(), config_content->size());
+		const howdy::LayeredIni config(config_content->data(), config_content->size());
 
 		// Error out if we could not read the config file
-		if (config.ParseError() != 0) {
-			howdy_log(LOG_ERR, "Failed to parse the configuration file: %d", config.ParseError());
+		if (config.parse_error() != 0) {
+			howdy_log(LOG_ERR, "Failed to parse the configuration file: %d", config.parse_error());
 			return PAM_SYSTEM_ERR;
 		}
 
-		if (config.GetBoolean("core", "disabled", false)) {
+		if (config.get_bool("core", "disabled")) {
 			howdy_log(LOG_INFO, "Skipped authentication, Howdy is disabled");
 			return PAM_IGNORE;
 		}
 
 		// get all values from the config
-		bool abort_if_ssh = config.GetBoolean("core", "abort_if_ssh", true);
-		bool abort_if_lid_closed = config.GetBoolean("core", "abort_if_lid_closed", true);
+		bool abort_if_ssh = config.get_bool("core", "abort_if_ssh");
+		bool abort_if_lid_closed = config.get_bool("core", "abort_if_lid_closed");
 
-		quiet = config.GetBoolean("core", "quiet", false);
-		verbose = config.GetBoolean("core", "verbose", true);
-		blank_lines = config.GetBoolean("core", "blank_lines", true);
-		timeout_notice = config.GetBoolean("core", "timeout_notice", true);
-		detection_notice = config.GetBoolean("core", "detection_notice", true);
-		no_confirmation = config.GetBoolean("core", "no_confirmation", false);
-		init_message = config.GetBoolean("core", "init_message", false);
+		quiet = config.get_bool("core", "quiet");
+		verbose = config.get_bool("core", "verbose");
+		blank_lines = config.get_bool("core", "blank_lines");
+		timeout_notice = config.get_bool("core", "timeout_notice");
+		detection_notice = config.get_bool("core", "detection_notice");
+		no_confirmation = config.get_bool("core", "no_confirmation");
+		init_message = config.get_bool("core", "init_message");
 
-		whitelist = split_string(config.GetString("core", "whitelist", ""), ',');
-		blacklist = split_string(config.GetString("core", "blacklist", ""), ',');
+		whitelist = split_string(config.get("core", "whitelist"), ',');
+		blacklist = split_string(config.get("core", "blacklist"), ',');
 
 		// "timeout" is the name the module has read before, it still goes first where it is set
-		global_timeout = str_to_seconds(config.GetString("core", "timeout", config.GetString("core", "global_timeout", "30min")), "global timeout");
+		const std::string old_timeout = config.get("core", "timeout");
+		global_timeout = str_to_seconds(old_timeout.empty() ? config.get_non_empty("core", "global_timeout") : old_timeout, "global timeout");
 
-		face_auth = config.GetBoolean("face_authentication", "enable", true);
-		max_face_auth_tries = config_tries(config.GetInteger("face_authentication", "max_tries", 1));
+		face_auth = config.get_bool("face_authentication", "enable");
+		max_face_auth_tries = config_tries(config.get_int("face_authentication", "max_tries"));
 		std::optional<std::string> show_auth_popup = std::nullopt;
 
-		fingerprint = config.GetBoolean("fingerprint", "enable", false);
-		fingerprint_timeout = str_to_seconds(config.GetString("fingerprint", "timeout", "30s"), "fingerprint timeout");
-		max_fingerprint_tries = config_tries(config.GetInteger("fingerprint", "max_tries", 1));
+		fingerprint = config.get_bool("fingerprint", "enable");
+		fingerprint_timeout = str_to_seconds(config.get_non_empty("fingerprint", "timeout"), "fingerprint timeout");
+		max_fingerprint_tries = config_tries(config.get_int("fingerprint", "max_tries"));
 
-		password = config.GetBoolean("password", "enable", false);
-		max_password_tries = config_tries(config.GetInteger("password", "max_tries", 1));
-		max_enter_tries = config_tries(config.GetInteger("password", "max_enter_tries", 5));
-		bool password_nodelay = config.GetBoolean("password", "nodelay", false);
-		std::chrono::seconds password_delay = str_to_delay(config.GetString("password", "delay", "2s"), "password delay");
-		Workaround workaround = get_workaround(config.GetString("core", "workaround", "off"));
+		password = config.get_bool("password", "enable");
+		max_password_tries = config_tries(config.get_int("password", "max_tries"));
+		max_enter_tries = config_tries(config.get_int("password", "max_enter_tries"));
+		bool password_nodelay = config.get_bool("password", "nodelay");
+		std::chrono::seconds password_delay = str_to_delay(config.get_non_empty("password", "delay"), "password delay");
+		Workaround workaround = get_workaround(config.get_non_empty("core", "workaround"));
 
 		std::vector<const char*> password_args;
 

@@ -12,10 +12,10 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-#include <INIReader.h>
 #include <linux/videodev2.h>
 #include <opencv2/core.hpp>
 
+#include "config.hh"
 #include "paths.hh"
 #include "process.hh"
 
@@ -325,8 +325,8 @@ void Onboarding::go_next_slide() {
 
 void Onboarding::download_openvino_data() {
 	// Only for the one who uses it: a build without OpenVINO can not even convert the models
-	const INIReader config((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
-	if (!config.GetBoolean("face_authentication", "use_openvino", false)) {
+	const howdy::Config config((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
+	if (!config.get_bool("face_authentication", "use_openvino")) {
 		set_label(widget("downloadoutputlabelopenvino"), S("OpenVINO is not enabled, there is nothing to download.\nClick Next to continue"));
 		make_terminal(widget("downloadeventboxopenvino"));
 		enable_next();
@@ -336,7 +336,7 @@ void Onboarding::download_openvino_data() {
 	// The last file the script makes: with it all of them are there. It is only needed with the check
 	// that uses it
 	const char* missing_text =
-		config.GetBoolean("face_authentication", "use_damo_flir", true)
+		config.get_bool("face_authentication", "use_damo_flir")
 			? S("damo-flir.xml is missing, the Python package openvino is needed to make it.\nInstall it and run install.sh again, or set use_damo_flir = false.\nClick Next to continue")
 			: nullptr;
 	download_data_files(

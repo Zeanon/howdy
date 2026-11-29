@@ -9,7 +9,6 @@ import time
 import threading
 import asyncio
 import builtins
-import configparser
 
 import numpy as np
 
@@ -18,6 +17,7 @@ from dbus_next import Message, MessageType, BusType
 
 from ..i18n import S  # type: ignore
 from .. import paths_factory  # type: ignore
+from ..config_file import read_config  # type: ignore
 from .. import anti_spoof_core  # type: ignore
 from ..exit_codes import CompareResult  # type: ignore
 from ..rotation import fixed_rotation, rotate_frame  # type: ignore
@@ -32,10 +32,9 @@ MANAGEMENT_INTERFACE = "@management_interface@"
 os.environ["QT_QPA_PLATFORM"] = "xcb"
 
 # Read config from disk
-config = configparser.ConfigParser()
-config.read(paths_factory.config_file_path())
+config = read_config()
 
-if config.get("video", "recording_plugin", fallback="opencv") != "opencv":
+if config.get("video", "recording_plugin") != "opencv":
 	print(
 		S(
 			"Howdy has been configured to use a recorder which doesn't support the test command yet, aborting"
@@ -50,7 +49,7 @@ if os.geteuid() != 0:
 	sys.exit(1)
 
 user = builtins.howdy_args.user
-use_openvino = config.getboolean("face_authentication", "use_openvino", fallback=False)
+use_openvino = config.getboolean("face_authentication", "use_openvino")
 metric = "dot" if use_openvino else "euclidean"
 
 
@@ -192,7 +191,7 @@ def open_camera():
 	is tried again for a while (reading one frame shows that), instead of a pause that is a
 	guess and costs time when the camera is free. A device path that does not exist fails at
 	once."""
-	device_path = config.get("video", "device_path", fallback="none")
+	device_path = config.get("video", "device_path")
 	deadline = time.monotonic() + CAMERA_WAIT
 	announced = False
 
@@ -223,7 +222,7 @@ def open_camera():
 			cv2.utils.logging.setLogLevel(old_level)
 
 
-rotate = fixed_rotation(config.getint("video", "rotate", fallback=0))
+rotate = fixed_rotation(config.getint("video", "rotate"))
 try:
 	video_capture = open_camera()
 except NoDeviceException as exc:
@@ -247,17 +246,13 @@ def probability_to_certainty(probability):
 
 # Read config values to use in the main loop
 video_certainty = round(
-	probability_to_certainty(
-		config.getfloat("face_authentication", "certainty", fallback=75)
-	),
+	probability_to_certainty(config.getfloat("face_authentication", "certainty")),
 	5,
 )
-dark_threshold = config.getfloat("video", "dark_threshold", fallback=60)
-openvino_device = (
-	config.get("video", "openvino_device", fallback="GPU").upper().strip('"')
-)
+dark_threshold = config.getfloat("video", "dark_threshold")
+openvino_device = config.get("video", "openvino_device").upper().strip('"')
 identical_threshold = (
-	config.getfloat("face_authentication", "identical_threshold", fallback=99.75) / 100
+	config.getfloat("face_authentication", "identical_threshold") / 100
 )
 
 
@@ -295,7 +290,7 @@ def print_text(line_number, text):
 	)
 
 
-use_cnn = config.getboolean("face_authentication", "use_cnn", fallback=False)
+use_cnn = config.getboolean("face_authentication", "use_cnn")
 
 if use_openvino:
 	try:

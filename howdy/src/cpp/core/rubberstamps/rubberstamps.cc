@@ -132,7 +132,7 @@ std::optional<StampRule> parse_stamp_rule(const std::string& line) {
 }
 
 StampResult run_rubberstamps(const StampContext& context) {
-	const bool verbose = context.config.get_bool("debug", "verbose_stamps", false);
+	const bool verbose = context.config.get_bool("debug", "verbose_stamps");
 
 	std::stringstream rules(context.config.get("rubberstamps", "stamp_rules"));
 	std::string line;

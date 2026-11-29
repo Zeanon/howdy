@@ -165,7 +165,7 @@ void Authenticator::load_settings() {
 	}
 
 	// The nod rubber stamp needs the landmarks too
-	const bool landmarks = use_micromotion_detection_ || config_.get_bool("rubberstamps", "enabled", false);
+	const bool landmarks = use_micromotion_detection_ || config_.get_bool("rubberstamps", "enabled");
 	const ModelOptions options{use_openvino_, use_cnn_, openvino_device_, use_anti_spoof_, use_damo_flir_, landmarks};
 	if (model_options_ != options) {
 		model_options_.reset();
@@ -210,11 +210,11 @@ bool Authenticator::load_if_needed(bool changed) {
 void Authenticator::read_config() {
 	const std::string fa = "face_authentication";
 
-	use_cnn_ = config_.get_bool(fa, "use_cnn", false);
-	use_openvino_ = config_.get_bool(fa, "use_openvino", false);
-	timeout_ = static_cast<double>(str_to_seconds(config_.get(fa, "timeout", "4s")));
-	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get(fa, "start_cooldown", "2s"))));
-	const double certainty = config_.get_float(fa, "certainty", 75);
+	use_cnn_ = config_.get_bool(fa, "use_cnn");
+	use_openvino_ = config_.get_bool(fa, "use_openvino");
+	timeout_ = static_cast<double>(str_to_seconds(config_.get(fa, "timeout")));
+	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get(fa, "start_cooldown"))));
+	const double certainty = config_.get_float(fa, "certainty");
 	// The setup of an older version has written values of another scale (2.2 to 4.2)
 	if (certainty < 50) {
 		log(LOG_WARNING, "The certainty of " + format_double(certainty) +
@@ -226,40 +226,40 @@ void Authenticator::read_config() {
 	if (use_openvino_) {
 		certainty_ = 1 - certainty_;
 	}
-	confirmations_ = std::max(1, static_cast<int>(config_.get_int(fa, "confirmations", 5)));
+	confirmations_ = std::max(1, static_cast<int>(config_.get_int(fa, "confirmations")));
 
-	use_anti_spoof_ = config_.get_bool(fa, "use_anti_spoof", true);
-	anti_spoof_threshold_ = 1 - (config_.get_float(fa, "anti_spoof_threshold", 95) / 100);
-	use_damo_flir_ = config_.get_bool(fa, "use_damo_flir", true);
-	damo_flir_threshold_ = config_.get_float(fa, "damo_flir_threshold", 95) / 100;
+	use_anti_spoof_ = config_.get_bool(fa, "use_anti_spoof");
+	anti_spoof_threshold_ = 1 - (config_.get_float(fa, "anti_spoof_threshold") / 100);
+	use_damo_flir_ = config_.get_bool(fa, "use_damo_flir");
+	damo_flir_threshold_ = config_.get_float(fa, "damo_flir_threshold") / 100;
 
-	use_micromotion_detection_ = config_.get_bool(fa, "micromotion_detection", true);
-	micromotion_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "micromotion_detection_buffer_size", 8));
-	micromotion_threshold_ = config_.get_float(fa, "micromotion_threshold", 0.03);
+	use_micromotion_detection_ = config_.get_bool(fa, "micromotion_detection");
+	micromotion_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "micromotion_detection_buffer_size"));
+	micromotion_threshold_ = config_.get_float(fa, "micromotion_threshold");
 
-	use_texture_detection_ = config_.get_bool(fa, "texture_detection", true);
-	texture_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "texture_detection_buffer_size", 5));
-	texture_threshold_ = config_.get_float(fa, "texture_threshold", 22.5);
+	use_texture_detection_ = config_.get_bool(fa, "texture_detection");
+	texture_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "texture_detection_buffer_size"));
+	texture_threshold_ = config_.get_float(fa, "texture_threshold");
 
-	use_similarity_detection_ = config_.get_bool(fa, "similarity_detection", true);
-	similarity_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "similarity_detection_buffer_size", 8));
-	identical_threshold_ = config_.get_float(fa, "identical_threshold", 99.75) / 100;
-	sudden_change_threshold_ = config_.get_float(fa, "sudden_change_threshold", 90.0) / 100;
+	use_similarity_detection_ = config_.get_bool(fa, "similarity_detection");
+	similarity_detection_buffer_size_ = static_cast<int>(config_.get_int(fa, "similarity_detection_buffer_size"));
+	identical_threshold_ = config_.get_float(fa, "identical_threshold") / 100;
+	sudden_change_threshold_ = config_.get_float(fa, "sudden_change_threshold") / 100;
 
-	auth_popup_ = config_.get_bool(fa, "show_auth_popup", false);
-	save_failed_ = config_.get_bool("snapshots", "save_failed", false);
-	save_successful_ = config_.get_bool("snapshots", "save_successful", false);
+	auth_popup_ = config_.get_bool(fa, "show_auth_popup");
+	save_failed_ = config_.get_bool("snapshots", "save_failed");
+	save_successful_ = config_.get_bool("snapshots", "save_successful");
 	try {
-		snapshot_retention_.max_age = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get("snapshots", "retention", "7d"))));
+		snapshot_retention_.max_age = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get("snapshots", "retention"))));
 	} catch (const std::logic_error& exc) {
 		// Nothing is deleted for its age on a guess
 		log(LOG_WARNING, std::string("No snapshot is deleted for its age, retention can not be read: ") + exc.what());
 		snapshot_retention_.max_age = std::chrono::seconds(0);
 	}
-	snapshot_retention_.max_count = static_cast<std::size_t>(std::max(0L, config_.get_int("snapshots", "max_snapshots", 100)));
-	dark_threshold_ = config_.get_float("video", "dark_threshold", 60.0);
-	max_height_ = config_.get_float("video", "max_height", 320.0);
-	rotate_ = static_cast<int>(config_.get_int("video", "rotate", 0));
+	snapshot_retention_.max_count = static_cast<std::size_t>(std::max(0L, config_.get_int("snapshots", "max_snapshots")));
+	dark_threshold_ = config_.get_float("video", "dark_threshold");
+	max_height_ = config_.get_float("video", "max_height");
+	rotate_ = static_cast<int>(config_.get_int("video", "rotate"));
 	openvino_device_ = openvino_device(config_);
 }
 
@@ -730,7 +730,7 @@ Status Authenticator::run(const std::string& username, const Args& args, const R
 			}
 
 			// Run the rubber stamps if enabled, they can still deny the authentication
-			if (config_.get_bool("rubberstamps", "enabled", false)) {
+			if (config_.get_bool("rubberstamps", "enabled")) {
 				if (ui_uid_.has_value()) {
 					popup_.update_subtext(*ui_uid_, "");
 				}

@@ -15,8 +15,8 @@
 namespace howdy {
 
 std::unique_ptr<FaceBackend> create_face_backend(const Config& config, const std::string& user, const std::function<void(const std::string&)>& say) {
-	const bool use_cnn = config.get_bool("face_authentication", "use_cnn", false);
-	const bool use_openvino = config.get_bool("face_authentication", "use_openvino", false);
+	const bool use_cnn = config.get_bool("face_authentication", "use_cnn");
+	const bool use_openvino = config.get_bool("face_authentication", "use_openvino");
 
 	if (use_openvino) {
 #ifdef HOWDY_WITH_OPENVINO

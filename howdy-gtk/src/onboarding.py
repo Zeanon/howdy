@@ -1,6 +1,5 @@
 import os
 import re
-import configparser
 import sys
 import time
 import fcntl
@@ -13,6 +12,7 @@ import subprocess
 from .i18n import S
 from . import paths_factory
 from howdy import enroll_helper  # type: ignore
+from howdy.config_file import read_config  # type: ignore
 
 from gi.repository import Gtk as gtk
 from gi.repository import GLib as glib
@@ -132,9 +132,8 @@ class OnboardingWindow(gtk.Window):
 	def download_openvino_data(self):
 		# Only for the one who uses it: a build without OpenVINO can not even convert
 		# the models
-		config = configparser.ConfigParser()
-		config.read(paths_factory.config_file_path())
-		if not config.getboolean("face_authentication", "use_openvino", fallback=False):
+		config = read_config(paths_factory.config_file_path())
+		if not config.getboolean("face_authentication", "use_openvino"):
 			self.builder.get_object("downloadoutputlabelopenvino").set_text(
 				S(
 					"OpenVINO is not enabled, there is nothing to download.\nClick Next to continue"
@@ -146,7 +145,7 @@ class OnboardingWindow(gtk.Window):
 		# The last file the script makes: with it all of them are there. It is only
 		# needed with the check that uses it
 		missing_text = None
-		if config.getboolean("face_authentication", "use_damo_flir", fallback=True):
+		if config.getboolean("face_authentication", "use_damo_flir"):
 			missing_text = S(
 				"damo-flir.xml is missing, the Python package openvino is needed to make it.\nInstall it and run install.sh again, or set use_damo_flir = false.\nClick Next to continue"
 			)

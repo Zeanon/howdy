@@ -3,13 +3,12 @@
 # Import required modules
 import os
 import sys
-import configparser
 
 from datetime import datetime, UTC
 
 from ..i18n import S
 from .. import snapshot
-from .. import paths_factory
+from ..config_file import read_config
 from ..exit_codes import CompareResult
 from ..recorders.video_capture import VideoCapture, NoDeviceException
 
@@ -20,8 +19,7 @@ if os.geteuid() != 0:
 	sys.exit(1)
 
 # Read the config
-config = configparser.ConfigParser()
-config.read(paths_factory.config_file_path())
+config = read_config()
 
 # Start video capture
 try:
@@ -37,7 +35,7 @@ except NoDeviceException as exc:
 	print(exc.message)
 	sys.exit(CompareResult.InvalidDevice)
 
-dark_threshold = config.getfloat("video", "dark_threshold", fallback=60)
+dark_threshold = config.getfloat("video", "dark_threshold")
 
 # COllection of recorded frames
 frames = []
@@ -63,10 +61,9 @@ file = snapshot.generate(
 	[
 		S("GENERATED SNAPSHOT"),
 		S("Date: ") + datetime.now(UTC).strftime("%Y/%m/%d %H:%M:%S UTC"),
-		S("Dark threshold config: ")
-		+ str(config.getfloat("video", "dark_threshold", fallback=60.0)),
+		S("Dark threshold config: ") + str(config.getfloat("video", "dark_threshold")),
 		S("Certainty config: ")
-		+ str(config.getfloat("face_authentication", "certainty", fallback=75.0)),
+		+ str(config.getfloat("face_authentication", "certainty")),
 	],
 )
 

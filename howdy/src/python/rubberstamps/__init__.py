@@ -84,7 +84,7 @@ def execute(
 	cancel_event is an optional threading.Event. If it gets set, or abandoned()
 	returns True, the running stamp stops and StampCancelled is raised. keep_alive()
 	is called while a stamp runs."""
-	verbose = config.getboolean("debug", "verbose_stamps", fallback=False)
+	verbose = config.getboolean("debug", "verbose_stamps")
 	dir_path = os.path.dirname(os.path.realpath(__file__))
 	installed_stamps = []
 

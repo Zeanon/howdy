@@ -142,6 +142,15 @@ threads = dependency('threads')
 # Translations
 subdir('src/pam/po')
 
+# The default config, built into the programs and the PAM module: assets/config/config.ini is the one
+# place the default values are in
+embed_config = [find_program('sh'), files('assets/config/embed-config.sh'), '@INPUT@', '@OUTPUT@']
+default_config_h = configure_file(
+	input: 'assets/config/config.ini',
+	output: 'default_config.hh',
+	command: embed_config,
+)
+
 # Paths
 paths_h = configure_file(
 	input: 'src/pam/vars.hh',
@@ -157,6 +166,7 @@ shared_library(
 	'src/pam/face_authenticator.cc',
 	'src/pam/fingerprint_authenticator.cc',
 	'src/pam/enter_device.cc',
+	include_directories: include_directories('src/cpp/common'),
 	dependencies: [
 		libpam,
 		inih_cpp,
@@ -594,6 +604,17 @@ if need_py
 
 	if need_py_auth or need_py_popup or need_py_cli
 		py_top += 'src/python/common/i18n.py'
+	endif
+	# Reading the config, over the default one
+	if need_py_auth or need_py_cli
+		py_top += [
+			'src/python/common/config_file.py',
+			configure_file(
+				input: 'assets/config/config.ini',
+				output: 'default_config.py',
+				command: embed_config,
+			),
+		]
 	endif
 	if need_py_auth or need_py_cli
 		py_top += 'src/python/common/exit_codes.py'

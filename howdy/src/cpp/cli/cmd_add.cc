@@ -129,10 +129,10 @@ int run_add(const Options& options) {
 		EnrollSettings settings{
 			*backend,
 			*video_capture,
-			config.get_float("video", "dark_threshold", 60),
+			config.get_float("video", "dark_threshold"),
 			[&](const std::string& line) { say(options, line); },
 		};
-		settings.rotate = static_cast<int>(config.get_int("video", "rotate", 0));
+		settings.rotate = static_cast<int>(config.get_int("video", "rotate"));
 		samples = capture_guided_samples(settings);
 	} catch (const EnrollCancelled&) {
 		throw CliCancelled();

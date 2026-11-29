@@ -7,7 +7,6 @@ import json
 import time
 import asyncio
 import builtins
-import configparser
 
 from ..i18n import S
 from ..model_limits import (
@@ -18,6 +17,7 @@ from ..model_limits import (
 )
 from .. import enroll_helper
 from .. import paths_factory
+from ..config_file import read_config
 from .. import enroll_capture
 from .list import list_models
 from .auth import check_authorization
@@ -87,16 +87,11 @@ async def _run(dialog=None):
 			exit(f"Authorization failed: {exc}")
 
 		# Read config from disk
-		config = configparser.ConfigParser()
-		config.read(paths_factory.config_file_path())
+		config = read_config()
 
-		use_cnn = config.getboolean("face_authentication", "use_cnn", fallback=False)
-		use_openvino = config.getboolean(
-			"face_authentication", "use_openvino", fallback=False
-		)
-		openvino_device = (
-			config.get("video", "openvino_device", fallback="GPU").upper().strip('"')
-		)
+		use_cnn = config.getboolean("face_authentication", "use_cnn")
+		use_openvino = config.getboolean("face_authentication", "use_openvino")
+		openvino_device = config.get("video", "openvino_device").upper().strip('"')
 
 		pose_predictor = None
 
@@ -240,7 +235,7 @@ async def _run(dialog=None):
 		except NoDeviceException as exc:
 			exit(exc.message)
 
-		dark_threshold = config.getfloat("video", "dark_threshold", fallback=60)
+		dark_threshold = config.getfloat("video", "dark_threshold")
 
 		# First sample: the frontal frame that started the scan. Then guide the user
 		# through small head movements and keep a few more descriptors per pose so
@@ -256,7 +251,7 @@ async def _run(dialog=None):
 				pose_predictor=pose_predictor,
 				dark_threshold=dark_threshold,
 				dialog=dialog,
-				rotate=config.getint("video", "rotate", fallback=0),
+				rotate=config.getint("video", "rotate"),
 			)
 		except Exception as exc:
 			exit(exc)

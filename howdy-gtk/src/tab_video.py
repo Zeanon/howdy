@@ -1,7 +1,6 @@
-import configparser
-
 from .i18n import S
 from . import paths_factory
+from howdy.config_file import read_config  # type: ignore
 
 from gi.repository import Gtk as gtk
 from gi.repository import GLib as glib
@@ -14,8 +13,7 @@ MAX_WIDTH = 300
 def on_page_switch(self, notebook, page, page_num):
 	if page_num == 1:
 		try:
-			self.config = configparser.ConfigParser()
-			self.config.read(paths_factory.config_file_path())
+			self.config = read_config(paths_factory.config_file_path())
 		except Exception:
 			print(S("Can't open camera"))
 
@@ -59,7 +57,7 @@ def on_page_switch(self, notebook, page, page_num):
 		if width * self.scaling_factor > MAX_WIDTH:
 			self.scaling_factor = (MAX_WIDTH / width) or 1
 
-		config_height = self.config.getfloat("video", "max_height", fallback=320.0)
+		config_height = self.config.getfloat("video", "max_height")
 		config_scaling = (config_height / height) or 1
 
 		self.builder.get_object("videoid").set_text(path.split("/")[-1])
@@ -70,7 +68,7 @@ def on_page_switch(self, notebook, page, page_num):
 			str(int(width * config_scaling)) + "x" + str(int(height * config_scaling))
 		)
 		self.builder.get_object("videorecorder").set_text(
-			self.config.get("video", "recording_plugin", fallback=S("Unknown"))
+			self.config.get("video", "recording_plugin")
 		)
 
 		glib.timeout_add(10, self.capture_frame)

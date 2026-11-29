@@ -377,7 +377,7 @@ VideoCapture::VideoCapture(const Config& config) : config_(config) {
 		throw NoDeviceException(reason);
 	}
 
-	exposure_ = config_.get_int("video", "exposure", -1);
+	exposure_ = config_.get_int("video", "exposure");
 
 	create_reader();
 
@@ -443,7 +443,7 @@ cv::Mat VideoCapture::scale_raw(const cv::Mat& frame) const {
 	// Scales a raw 10 to 16 bit grayscale frame down to 8 bits. The black level
 	// is removed and the brightest 0.5% of pixels are clipped, so a dim IR image
 	// still uses the full range.
-	const auto black = static_cast<double>(config_.get_int("video", "raw_black_level", 0));
+	const auto black = static_cast<double>(config_.get_int("video", "raw_black_level"));
 
 	cv::Mat f;
 	frame.convertTo(f, CV_32F, 1.0, -black);
@@ -474,10 +474,10 @@ cv::Mat VideoCapture::scale_raw(const cv::Mat& frame) const {
 
 void VideoCapture::create_reader() {
 	const std::string device_path = config_.get("video", "device_path");
-	const std::string recording_plugin = config_.get("video", "recording_plugin", "opencv");
+	const std::string recording_plugin = config_.get("video", "recording_plugin");
 
 	if (recording_plugin == "ffmpeg") {
-		internal_ = std::make_unique<FfmpegReader>(device_path, config_.get("video", "device_format", "v4l2"));
+		internal_ = std::make_unique<FfmpegReader>(device_path, config_.get("video", "device_format"));
 	} else {
 		if (recording_plugin == "pyv4l2") {
 			log(LOG_WARNING, "The pyv4l2 recording plugin is not available in the C++ daemon, using opencv instead");
@@ -489,7 +489,7 @@ void VideoCapture::create_reader() {
 		// Set the capture frame rate. Without this the first detected (and
 		// possibly lower) frame rate is used, -1 seems to select the highest.
 		// Use 0 as a fallback to avoid breaking an existing setup.
-		const long fps = config_.get_int("video", "device_fps", 0);
+		const long fps = config_.has_own("video", "device_fps") ? config_.get_int("video", "device_fps") : 0;
 		if (fps != 0) {
 			internal_->set(cv::CAP_PROP_FPS, static_cast<double>(fps));
 		}
@@ -502,7 +502,7 @@ void VideoCapture::create_reader() {
 	}
 
 	// Force MJPEG decoding if true
-	if (config_.get_bool("video", "force_mjpeg", false)) {
+	if (config_.get_bool("video", "force_mjpeg")) {
 		internal_->set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
 	}
 
@@ -517,8 +517,8 @@ void VideoCapture::create_reader() {
 	}
 
 	// Set the frame width and height if requested
-	const long fw = config_.get_int("video", "frame_width", -1);
-	const long fh = config_.get_int("video", "frame_height", -1);
+	const long fw = config_.get_int("video", "frame_width");
+	const long fh = config_.get_int("video", "frame_height");
 	if (fw != -1) {
 		internal_->set(cv::CAP_PROP_FRAME_WIDTH, static_cast<double>(fw));
 	}

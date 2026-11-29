@@ -68,6 +68,8 @@ configure() {
 }
 
 configure "$SRC_DIR/common/paths.hh.in" "$WORK_DIR/include/paths.hh"
+# The default config, built into the programs as meson does it
+sh "$ASSETS_DIR/config/embed-config.sh" "$ASSETS_DIR/config/config.ini" "$WORK_DIR/include/default_config.hh"
 cp "$ASSETS_DIR/logo/logo.png" "$T/data/assets/logo.png"
 # The glade files and logos of the window
 GTK_ASSETS_DIR="$(cd "$TEST_DIR/../../../howdy-gtk" && pwd)"
@@ -78,6 +80,7 @@ cp "$GTK_ASSETS_DIR"/assets/logo/logo_about.png "$T/gtkdata/assets/logo_about.pn
 # Python reference package with the same paths
 cp "$PY_SRC_DIR"/{services,face,enroll,common}/*.py "$WORK_DIR/pyhowdy/howdy/"
 configure "$PY_SRC_DIR/common/paths.py" "$WORK_DIR/pyhowdy/howdy/paths.py"
+sh "$ASSETS_DIR/config/embed-config.sh" "$ASSETS_DIR/config/config.ini" "$WORK_DIR/pyhowdy/howdy/default_config.py"
 touch "$WORK_DIR/pyhowdy/howdy/__init__.py"
 
 # Third party headers as system includes, OpenCV warns a lot with C++20

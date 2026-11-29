@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <filesystem>
 
-#include <INIReader.h>
 #include <opencv2/imgproc.hpp>
 
+#include "config.hh"
 #include "paths.hh"
 #include "process.hh"
 
@@ -53,11 +53,11 @@ VideoPreview::~VideoPreview() {
 void VideoPreview::start() {
 	stop();
 
-	const INIReader config((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
-	const std::string path = config.Get("video", "device_path", "");
+	const howdy::Config config((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
+	const std::string path = config.get("video", "device_path");
 
 	set_text(builder_, "videoid", std::filesystem::path(path).filename().string());
-	set_text(builder_, "videorecorder", config.Get("video", "recording_plugin", S("Unknown")));
+	set_text(builder_, "videorecorder", config.get("video", "recording_plugin"));
 
 	capture_.open(path, cv::CAP_V4L);
 	if (!capture_.isOpened()) {
@@ -67,9 +67,9 @@ void VideoPreview::start() {
 	}
 
 	// Brightness is changed while the preview runs and restored afterwards
-	if (config.HasValue("video", "brightness") && !config.Get("video", "brightness", "").empty()) {
+	if (const auto brightness = config.get_optional_int("video", "brightness")) {
 		original_brightness_ = capture_.get(cv::CAP_PROP_BRIGHTNESS);
-		capture_.set(cv::CAP_PROP_BRIGHTNESS, static_cast<double>(config.GetInteger("video", "brightness", 0)));
+		capture_.set(cv::CAP_PROP_BRIGHTNESS, static_cast<double>(*brightness));
 	}
 
 	const double height = std::max(capture_.get(cv::CAP_PROP_FRAME_HEIGHT), 1.0);
@@ -80,7 +80,7 @@ void VideoPreview::start() {
 		scaling_factor_ = MAX_WIDTH / width;
 	}
 
-	const double config_scaling = config.GetReal("video", "max_height", 320.0) / height;
+	const double config_scaling = config.get_float("video", "max_height") / height;
 	set_text(builder_, "videores", std::to_string(static_cast<int>(width)) + "x" + std::to_string(static_cast<int>(height)));
 	set_text(
 		builder_, "videoresused", std::to_string(static_cast<int>(width * config_scaling)) + "x" + std::to_string(static_cast<int>(height * config_scaling)));

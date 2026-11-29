@@ -82,6 +82,13 @@ change_config "${NOLIVE[@]}" face_authentication.timeout=nonsense
 E "a changed config that can not be applied" NOT_INITIALIZED
 change_config "${NOLIVE[@]}"
 E "the repaired config" SUCCESS
+# Only a few options: the others are the ones of the default config, the liveness checks among them, which
+# do not take a still picture
+printf '[video]\ndevice_path = %s\nrecording_plugin = ffmpeg\ndevice_format = mov\n' "$T/still.mp4" > "$T/etc/config.ini"
+E "a config with a few options only: the default checks reject a picture" TIMEOUT
+printf '[face_authentication]\nmicromotion_detection = false\ntexture_detection = false\nsimilarity_detection = false\ncertainty = perhaps\n' >> "$T/etc/config.ini"
+E "a value that can not be read: the one of the default config" SUCCESS
+change_config "${NOLIVE[@]}"
 E "invalid argument" ERROR timeout=abc
 E "a threshold can not be set by an argument" SUCCESS certainty=1 confirmations=99 anti-spoof-threshold=0
 # The ffmpeg reader scales the picture to the size of the config, here only the width is set

@@ -46,7 +46,7 @@ void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done don
 	std::thread([job, user] {
 		try {
 			job->config = std::make_unique<howdy::Config>((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
-			job->dark_threshold = job->config->get_float("video", "dark_threshold", 60);
+			job->dark_threshold = job->config->get_float("video", "dark_threshold");
 			job->backend = howdy::create_face_backend(*job->config, user);
 			job->camera = std::make_unique<howdy::VideoCapture>(*job->config);
 		} catch (const std::exception& exc) {
@@ -84,7 +84,7 @@ gboolean ModelEnroller::on_prepared(gpointer data) {
 	try {
 		howdy::EnrollSettings settings{*job->backend, *job->camera, job->dark_threshold, [](const std::string&) {}, self->timing_};
 		settings.parent = job->parent;
-		settings.rotate = static_cast<int>(job->config->get_int("video", "rotate", 0));
+		settings.rotate = static_cast<int>(job->config->get_int("video", "rotate"));
 		samples = howdy::capture_guided_samples(settings);
 	} catch (const howdy::EnrollCancelled&) {
 		finish(Outcome::Cancelled);

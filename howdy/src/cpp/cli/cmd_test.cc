@@ -239,7 +239,7 @@ struct Match {
 // (reading one frame shows that), instead of a pause that is a guess and costs time when the camera is
 // free. A device path that does not exist fails at once.
 std::unique_ptr<VideoCapture> open_camera(const Config& config) {
-	const std::string device_path = config.get("video", "device_path", "none");
+	const std::string device_path = config.get("video", "device_path");
 	const auto exists = [&] { return device_path == "none" || std::filesystem::exists(device_path); };
 
 	// The warnings of OpenCV and GStreamer come with every try
@@ -291,14 +291,14 @@ void setup_openvino([[maybe_unused]] const Config& config, [[maybe_unused]] Test
 
 // Choose and create the face backend
 void setup_backend(const Config& config, const Options& options, TestContext& context) {
-	context.use_openvino = config.get_bool("face_authentication", "use_openvino", false);
+	context.use_openvino = config.get_bool("face_authentication", "use_openvino");
 
 	if (context.use_openvino) {
 		setup_openvino(config, context);
 		context.video_certainty = 1 - context.video_certainty;
 	} else {
 		try {
-			context.backend = create_dlib_backend(config.get_bool("face_authentication", "use_cnn", false));
+			context.backend = create_dlib_backend(config.get_bool("face_authentication", "use_cnn"));
 		} catch (const ModelException& exc) {
 			throw CliError(exc.what());
 		}
@@ -306,9 +306,9 @@ void setup_backend(const Config& config, const Options& options, TestContext& co
 }
 
 void setup_detectors(const Config& config, TestContext& context) {
-	context.micromotion_detector.init(static_cast<int>(config.get_int("face_authentication", "micromotion_detection_buffer_size", 8)));
-	context.texture_detector.init(static_cast<int>(config.get_int("face_authentication", "texture_detection_buffer_size", 5)));
-	context.similarity_detector.init(static_cast<int>(config.get_int("face_authentication", "similarity_detection_buffer_size", 8)));
+	context.micromotion_detector.init(static_cast<int>(config.get_int("face_authentication", "micromotion_detection_buffer_size")));
+	context.texture_detector.init(static_cast<int>(config.get_int("face_authentication", "texture_detection_buffer_size")));
+	context.similarity_detector.init(static_cast<int>(config.get_int("face_authentication", "similarity_detection_buffer_size")));
 }
 
 // Counts the frames and the frames per second
@@ -577,11 +577,11 @@ int run_test(const Options& options, const std::vector<std::string>& original_ar
 	// Read config values to use in the main loop
 	TestContext context;
 	context.bus = std::move(bus);
-	context.video_certainty = std::round(probability_to_certainty(config.get_float("face_authentication", "certainty", 75)) * 100000) / 100000;
-	context.dark_threshold = config.get_float("video", "dark_threshold", 60);
-	context.identical_threshold = config.get_float("face_authentication", "identical_threshold", 99.75) / 100;
+	context.video_certainty = std::round(probability_to_certainty(config.get_float("face_authentication", "certainty")) * 100000) / 100000;
+	context.dark_threshold = config.get_float("video", "dark_threshold");
+	context.identical_threshold = config.get_float("face_authentication", "identical_threshold") / 100;
 	// Only the fixed rotation modes, the alternating ones would flicker
-	const int rotate = fixed_rotation(static_cast<int>(config.get_int("video", "rotate", 0)));
+	const int rotate = fixed_rotation(static_cast<int>(config.get_int("video", "rotate")));
 
 	// Let the user know what's up
 	std::cout << "\n"

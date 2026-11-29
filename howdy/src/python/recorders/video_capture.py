@@ -4,11 +4,11 @@
 # Import required modules
 import os
 import cv2
-import configparser
 
 import numpy as np
 
 from ..i18n import S
+from ..config_file import read_config
 
 
 # Class to provide boilerplate code to build a video recorder with the
@@ -35,8 +35,7 @@ class VideoCapture:
 
 		# Parse config from string if needed
 		if isinstance(config, str):
-			self.config = configparser.ConfigParser()
-			self.config.read(config)
+			self.config = read_config(config)
 		else:
 			self.config = config
 
@@ -49,11 +48,11 @@ class VideoCapture:
 				"It is very likely that the path is not configured correctly, please edit the 'device_path' config value by running:\n"
 			)
 			reason += "\n\tsudo howdy config\n"
-			if self.config.getboolean("video", "warn_no_device", fallback=True):
+			if self.config.getboolean("video", "warn_no_device"):
 				print(reason)
 			raise NoDeviceException(reason)
 
-		self.exposure = self.config.getint("video", "exposure", fallback=-1)
+		self.exposure = self.config.getint("video", "exposure")
 
 		# Create reader
 		# The internal video recorder
@@ -146,7 +145,7 @@ class VideoCapture:
 		level is removed and the brightest 0.5% of pixels are clipped, so a
 		dim IR image still uses the full range.
 		"""
-		black = self.config.getint("video", "raw_black_level", fallback=0)
+		black = self.config.getint("video", "raw_black_level")
 		f = np.clip(frame.astype(np.float32) - black, 0, None)
 		top = max(float(np.percentile(f, 99.5)), 1.0)
 		return np.clip(f * (255.0 / top), 0, 255).astype(np.uint8)
@@ -155,9 +154,7 @@ class VideoCapture:
 		"""
 		Sets up the video reader instance
 		"""
-		recording_plugin = self.config.get(
-			"video", "recording_plugin", fallback="opencv"
-		)
+		recording_plugin = self.config.get("video", "recording_plugin")
 
 		if recording_plugin == "ffmpeg":
 			# Set the capture source for ffmpeg
@@ -165,7 +162,7 @@ class VideoCapture:
 
 			self.internal = ffmpeg_reader(
 				self.config.get("video", "device_path"),
-				self.config.get("video", "device_format", fallback="v4l2"),
+				self.config.get("video", "device_format"),
 			)
 
 		elif recording_plugin == "pyv4l2":
@@ -174,7 +171,7 @@ class VideoCapture:
 
 			self.internal = pyv4l2_reader(
 				self.config.get("video", "device_path"),
-				self.config.get("video", "device_format", fallback="v4l2"),
+				self.config.get("video", "device_format"),
 			)
 
 		else:
@@ -204,13 +201,13 @@ class VideoCapture:
 			self.internal.set(cv2.CAP_PROP_BRIGHTNESS, self.brightness)
 
 		# Force MJPEG decoding if true
-		if self.config.getboolean("video", "force_mjpeg", fallback=False):
+		if self.config.getboolean("video", "force_mjpeg"):
 			# Set a magic number, will enable MJPEG but is badly documentated
 			self.internal.set(cv2.CAP_PROP_FOURCC, 1196444237)
 
 		# Request a specific pixel format, for IR sensors that only offer raw
 		# formats OpenCV does not choose on its own (Y10 for example)
-		pixel_format = self.config.get("video", "pixel_format", fallback="").strip()
+		pixel_format = self.config.get("video", "pixel_format").strip()
 		if pixel_format:
 			self.internal.set(
 				cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*pixel_format.ljust(4)[:4])
@@ -219,8 +216,8 @@ class VideoCapture:
 			self.internal.set(cv2.CAP_PROP_CONVERT_RGB, 0)
 
 		# Set the frame width and height if requested
-		self.fw = self.config.getint("video", "frame_width", fallback=-1)
-		self.fh = self.config.getint("video", "frame_height", fallback=-1)
+		self.fw = self.config.getint("video", "frame_width")
+		self.fh = self.config.getint("video", "frame_height")
 		if self.fw != -1:
 			self.internal.set(cv2.CAP_PROP_FRAME_WIDTH, self.fw)
 		if self.fh != -1:

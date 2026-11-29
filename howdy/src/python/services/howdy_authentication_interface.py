@@ -9,7 +9,6 @@ import uuid
 import syslog
 import threading
 import traceback
-import configparser
 import contextvars
 
 from datetime import datetime, UTC
@@ -25,6 +24,7 @@ from dbus_next import DBusError, MessageType
 from dbus_next.service import ServiceInterface, method
 
 from .i18n import S
+from .config_file import read_config
 from . import paths_factory
 from . import snapshot
 from .caller import CallerError, is_privileged, may_access, query_caller_uid
@@ -172,7 +172,7 @@ class HowdyAuthenticator:
 			self.use_damo_flir,
 			self.use_micromotion_detection,
 			# The nod rubber stamp needs the landmarks
-			self.config.getboolean("rubberstamps", "enabled", fallback=False),
+			self.config.getboolean("rubberstamps", "enabled"),
 		)
 		if options != self._model_options:
 			self._model_options = None
@@ -250,33 +250,21 @@ class HowdyAuthenticator:
 			return True
 
 	def _read_config(self, text=None):
-		self.config = configparser.ConfigParser()
-		if text is None:
-			self.config.read(paths_factory.config_file_path())
-		else:
-			self.config.read_string(text.decode())
+		self.config = read_config(text=None if text is None else text.decode())
 
 		# Get all config values needed
-		self.use_cnn = self.config.getboolean(
-			"face_authentication", "use_cnn", fallback=False
-		)
+		self.use_cnn = self.config.getboolean("face_authentication", "use_cnn")
 		self.use_openvino = self.config.getboolean(
-			"face_authentication", "use_openvino", fallback=False
+			"face_authentication", "use_openvino"
 		)
-		self.timeout = str_to_seconds(
-			self.config.get("face_authentication", "timeout", fallback="4s")
-		)
+		self.timeout = str_to_seconds(self.config.get("face_authentication", "timeout"))
 		# How long a caller without privileges has to wait after its authentication
 		# before it can start the next one, so it can not keep the camera busy
 		self.start_cooldown = max(
 			0,
-			str_to_seconds(
-				self.config.get("face_authentication", "start_cooldown", fallback="2s")
-			),
+			str_to_seconds(self.config.get("face_authentication", "start_cooldown")),
 		)
-		certainty = self.config.getfloat(
-			"face_authentication", "certainty", fallback=75
-		)
+		certainty = self.config.getfloat("face_authentication", "certainty")
 		# The setup of an older version has written values of another scale (2.2 to 4.2)
 		if certainty < 50:
 			syslog.syslog(
@@ -289,22 +277,16 @@ class HowdyAuthenticator:
 		if self.use_openvino:
 			self.certainty = 1 - self.certainty
 		self.confirmations = max(
-			1, self.config.getint("face_authentication", "confirmations", fallback=5)
+			1, self.config.getint("face_authentication", "confirmations")
 		)
 
-		self.save_failed = self.config.getboolean(
-			"snapshots", "save_failed", fallback=False
-		)
-		self.save_successful = self.config.getboolean(
-			"snapshots", "save_successful", fallback=False
-		)
+		self.save_failed = self.config.getboolean("snapshots", "save_failed")
+		self.save_successful = self.config.getboolean("snapshots", "save_successful")
 		# How long and how many snapshots are kept, zero means no limit
 		try:
 			self.snapshot_max_age = max(
 				0,
-				str_to_seconds(
-					self.config.get("snapshots", "retention", fallback="7d")
-				),
+				str_to_seconds(self.config.get("snapshots", "retention")),
 			)
 		except ValueError as exc:
 			# Nothing is deleted for its age on a guess
@@ -314,79 +296,63 @@ class HowdyAuthenticator:
 			)
 			self.snapshot_max_age = 0
 		self.snapshot_max_count = max(
-			0, self.config.getint("snapshots", "max_snapshots", fallback=100)
+			0, self.config.getint("snapshots", "max_snapshots")
 		)
 
 		self.use_anti_spoof = self.config.getboolean(
-			"face_authentication", "use_anti_spoof", fallback=True
+			"face_authentication", "use_anti_spoof"
 		)
 		self.anti_spoof_threshold = 1 - (
-			self.config.getfloat(
-				"face_authentication", "anti_spoof_threshold", fallback=95
-			)
-			/ 100
+			self.config.getfloat("face_authentication", "anti_spoof_threshold") / 100
 		)
 		self.use_damo_flir = self.config.getboolean(
-			"face_authentication", "use_damo_flir", fallback=True
+			"face_authentication", "use_damo_flir"
 		)
 		self.damo_flir_threshold = (
-			self.config.getfloat(
-				"face_authentication", "damo_flir_threshold", fallback=95
-			)
-			/ 100
+			self.config.getfloat("face_authentication", "damo_flir_threshold") / 100
 		)
 
 		self.use_micromotion_detection = self.config.getboolean(
-			"face_authentication", "micromotion_detection", fallback=True
+			"face_authentication", "micromotion_detection"
 		)
 		self.micromotion_detection_buffer_size = self.config.getint(
-			"face_authentication", "micromotion_detection_buffer_size", fallback=8
+			"face_authentication", "micromotion_detection_buffer_size"
 		)
 		self.micromotion_threshold = self.config.getfloat(
-			"face_authentication", "micromotion_threshold", fallback=0.03
+			"face_authentication", "micromotion_threshold"
 		)
 
 		self.use_texture_detection = self.config.getboolean(
-			"face_authentication", "texture_detection", fallback=True
+			"face_authentication", "texture_detection"
 		)
 		self.texture_detection_buffer_size = self.config.getint(
-			"face_authentication", "texture_detection_buffer_size", fallback=5
+			"face_authentication", "texture_detection_buffer_size"
 		)
 		self.texture_threshold = self.config.getfloat(
-			"face_authentication", "texture_threshold", fallback=22.5
+			"face_authentication", "texture_threshold"
 		)
 
 		self.use_similarity_detection = self.config.getboolean(
-			"face_authentication", "similarity_detection", fallback=True
+			"face_authentication", "similarity_detection"
 		)
 		self.similarity_detection_buffer_size = self.config.getint(
-			"face_authentication", "similarity_detection_buffer_size", fallback=8
+			"face_authentication", "similarity_detection_buffer_size"
 		)
 		self.identical_threshold = (
-			self.config.getfloat(
-				"face_authentication", "identical_threshold", fallback=99.75
-			)
-			/ 100
+			self.config.getfloat("face_authentication", "identical_threshold") / 100
 		)
 		self.sudden_change_threshold = (
-			self.config.getfloat(
-				"face_authentication", "sudden_change_threshold", fallback=90.0
-			)
-			/ 100
+			self.config.getfloat("face_authentication", "sudden_change_threshold") / 100
 		)
 
 		self.auth_popup = self.config.getboolean(
-			"face_authentication", "show_auth_popup", fallback=False
+			"face_authentication", "show_auth_popup"
 		)
-		self.dark_threshold = self.config.getfloat(
-			"video", "dark_threshold", fallback=60.0
-		)
-		self.gtk_stdout = self.config.getboolean("debug", "gtk_stdout", fallback=False)
-		self.rotate = self.config.getint("video", "rotate", fallback=0)
+		self.dark_threshold = self.config.getfloat("video", "dark_threshold")
+		self.gtk_stdout = self.config.getboolean("debug", "gtk_stdout")
+		self.rotate = self.config.getint("video", "rotate")
 		self.openvino_device = (
-			self.config.get("video", "openvino_device", fallback="GPU")
-			.upper()
-			.strip('"')
+			self.config.get("video", "openvino_device").upper().strip('"')
 		)
 
 	def _parse_args(self, args, limit_timeout=False):
@@ -447,7 +413,7 @@ class HowdyAuthenticator:
 					if self.use_micromotion_detection:
 						self.micromotion_detector = openvino_face.MicroMotionDetector(device=self.openvino_device)
 					# The nod rubber stamp needs the landmarks, also without micromotion detection
-					if self.config.getboolean("rubberstamps", "enabled", fallback=False):
+					if self.config.getboolean("rubberstamps", "enabled"):
 						landmarks = self.micromotion_detector or openvino_face.MicroMotionDetector(device=self.openvino_device)
 						self.pose_predictor = landmarks.landmarks
 				except openvino_face.OpenVINOException as exc:
@@ -702,7 +668,7 @@ class HowdyAuthenticator:
 			encodings = np.array(encodings)
 
 		# Fetch the max frame height
-		max_height = self.config.getfloat("video", "max_height", fallback=320.0)
+		max_height = self.config.getfloat("video", "max_height")
 
 		# Get the height of the image (which would be the width if screen is portrait oriented)
 		height = self.video_capture.internal.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1
@@ -953,7 +919,7 @@ class HowdyAuthenticator:
 					)
 
 				# Run the rubberstamps if enabled, they can still deny the authentication
-				if self.config.getboolean("rubberstamps", "enabled", fallback=False):
+				if self.config.getboolean("rubberstamps", "enabled"):
 					from . import rubberstamps  # type: ignore
 
 					send_to_ui(subtext="")

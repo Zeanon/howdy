@@ -12,7 +12,6 @@ so neither a bus nor polkit is needed.
 
 import asyncio
 import builtins
-import configparser
 import importlib
 import itertools
 import json
@@ -81,6 +80,16 @@ def stage():
 		with open(target, "w") as handle:
 			handle.write(text)
 	open(os.path.join(package, "__init__.py"), "a").close()
+	# The default config, built into the package as meson does it
+	assets = os.path.join(SOURCE_DIR, "..", "..", "assets", "config")
+	subprocess.check_call(
+		[
+			"sh",
+			os.path.join(assets, "embed-config.sh"),
+			os.path.join(assets, "config.ini"),
+			os.path.join(package, "default_config.py"),
+		]
+	)
 	return os.path.join(WORK_DIR, "pyhowdy")
 
 
@@ -101,6 +110,7 @@ from howdy.caller import (  # noqa: E402
 	query_caller_uid,
 )
 from howdy.cli.auth import check_authorization  # noqa: E402
+from howdy.config_file import read_config  # noqa: E402
 
 failed = False
 
@@ -956,7 +966,7 @@ check("without privileges: no limit in the config", asked_timeout(-1, 600, True)
 print("--- a rubber stamp that can not run")
 from howdy import rubberstamps  # noqa: E402
 
-rules = configparser.ConfigParser()
+rules = read_config(text="")
 rules.read_dict({"rubberstamps": {"stamp_rules": "nod 1s failsafe"}})
 # Without a camera the stamp fails with an error
 broken = dict.fromkeys(("video_capture", "face_detector", "pose_predictor", "clahe"))
@@ -1033,7 +1043,7 @@ stamp.video_capture = types.SimpleNamespace(read_frame=lambda: (None, None))
 stamp.clahe = types.SimpleNamespace(apply=lambda frame: frame)
 stamp.face_detector = lambda frame, upsample: ["face"]
 stamp.pose_predictor = still_face()
-stamp.config = configparser.ConfigParser()
+stamp.config = read_config(text="")
 stamp.opencv = {}
 started = time.monotonic()
 check(
@@ -1089,6 +1099,68 @@ for rotation, name, shape, mark in (
 	stamp.pose_predictor = nodding_face()
 	stamp.sleep = lambda seconds: None
 	check(f"blinking IR, the frames {name}: a nod is seen", stamp.run(), True)
+
+print("--- the default config behind the config file")
+config = read_config(text="[face_authentication]\ncertainty = 90\n")
+check(
+	"the file goes first, the rest is the one of the default config",
+	(
+		config.getfloat("face_authentication", "certainty"),
+		config.getfloat("face_authentication", "texture_threshold"),
+		config.get("video", "device_path"),
+	),
+	(90.0, 22.5, "none"),
+)
+check(
+	"the frame rate is only set by the file",
+	(
+		config.has_option("video", "device_fps"),
+		read_config(text="[video]\ndevice_fps = 15\n").getint("video", "device_fps"),
+	),
+	(False, 15),
+)
+check(
+	"a file that is not there: the default config",
+	read_config(f"{WORK_DIR}/no-such-config").getint("snapshots", "max_snapshots"),
+	100,
+)
+
+# Every option that is read has to be in the default config, else it is empty or off
+# without anybody noticing. These are meant to be so.
+UNSET = {
+	("core", "blacklist"),
+	("core", "whitelist"),
+	("core", "init_message"),
+	# The name the PAM module has read before global_timeout
+	("core", "timeout"),
+	("video", "brightness"),
+}
+read = re.compile(r'\b(?:get\w*)\(\s*(?:"(\w+)"|(fa)),\s*"(\w+)"')
+howdy_dir = os.path.abspath(os.path.join(SOURCE_DIR, "..", ".."))
+sources = [
+	os.path.join(howdy_dir, "src"),
+	os.path.join(howdy_dir, "..", "howdy-gtk", "src"),
+]
+options = set()
+for top in sources:
+	for folder, _, names in os.walk(top):
+		for name in names:
+			if name.endswith((".cc", ".hh", ".py")):
+				with open(os.path.join(folder, name)) as handle:
+					for match in read.finditer(handle.read()):
+						section = match[1] or "face_authentication"
+						options.add((section, match[3]))
+defaults = read_config(text="")
+check("the options of the code are found", len(options) > 50, True)
+check(
+	"each of them is in the default config",
+	sorted(
+		option
+		for option in options - UNSET
+		if not defaults.has_option(*option) and option != ("video", "device_fps")
+	),
+	[],
+)
 
 print("--- durations of the config")
 
@@ -1249,7 +1321,7 @@ def authentication(people, faces, **settings):
 	picture = np.random.default_rng(1).integers(60, 200, (240, 320), np.uint8)
 	frames = itertools.count()
 	daemon.__dict__.update(
-		config=configparser.ConfigParser(),
+		config=read_config(text=""),
 		video_capture=types.SimpleNamespace(
 			internal=types.SimpleNamespace(get=lambda _: 240),
 			read_frame=lambda: (np.dstack([picture] * 3), picture.copy()),
@@ -1842,7 +1914,7 @@ def opened_cameras(path, node):
 		def release(self):
 			pass
 
-	config = configparser.ConfigParser()
+	config = read_config(text="")
 	config.read_dict({"video": {"device_path": path}})
 	original = capture_module.cv2.VideoCapture, capture_module.os.path.realpath
 	capture_module.cv2.VideoCapture = Camera

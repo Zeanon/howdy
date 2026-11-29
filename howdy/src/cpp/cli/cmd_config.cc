@@ -332,7 +332,8 @@ int run_disable(const Options& options, const std::vector<std::string>& original
 	}
 
 	const Config config(config_path().string());
-	const std::string current = config.get("core", "disabled", "");
+	// Only the file itself counts: the line is changed there
+	const std::string current = config.has_own("core", "disabled") ? config.get("core", "disabled") : "";
 	if (current.empty()) {
 		throw CliError("Could not find the \"disabled\" option in " + config_path().string());
 	}

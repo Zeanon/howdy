@@ -33,6 +33,7 @@ fi
 # The module with the paths of the test, built here, the test runs in the namespace
 if [ -z "${HOWDY_IN_NAMESPACE:-}" ]; then
 	configure "$PAM_SRC_DIR/vars.hh" "$PAM_DIR/vars.hh"
+	sh "$ASSETS_DIR/config/embed-config.sh" "$ASSETS_DIR/config/config.ini" "$PAM_DIR/default_config.hh"
 	sed -i "s|@config_file_path@|$T/etc/config.ini|" "$PAM_DIR/vars.hh"
 	# The module that checks the password, from the first directory of the distributions that has it
 	PAM_UNIX=""
@@ -44,12 +45,12 @@ if [ -z "${HOWDY_IN_NAMESPACE:-}" ]; then
 	sed -i "s|@pam_unix_path@|$PAM_DIR/fake_pam_unix.so|" "$PAM_DIR/vars.hh"
 	read -r -a PAM_CFLAGS <<< "$(pkg-config --cflags INIReader libsystemd libevdev | system_includes)"
 	read -r -a PAM_LIBS <<< "$(pkg-config --libs INIReader libsystemd libevdev)"
-	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -fPIC -shared -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' -I"$PAM_DIR" -I"$PAM_SRC_DIR" "${PAM_CFLAGS[@]}" \
+	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -fPIC -shared -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" \
 		"$PAM_SRC_DIR"/{main,face_authenticator,fingerprint_authenticator,enter_device}.cc -o "$PAM_DIR/pam_howdy.so" "${PAM_LIBS[@]}" -lpam -lpthread
 	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" "$TEST_DIR/pam_test.cc" -o "$PAM_DIR/pam_test" -lpam -lpthread
-	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -I"$PAM_DIR" -I"$PAM_SRC_DIR" "${PAM_CFLAGS[@]}" -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' \
+	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' \
 		"$TEST_DIR/face_cancel_test.cc" "$PAM_SRC_DIR/face_authenticator.cc" -o "$PAM_DIR/face_cancel_test" "${PAM_LIBS[@]}" -lpthread
-	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -I"$PAM_DIR" -I"$PAM_SRC_DIR" "${PAM_CFLAGS[@]}" "$TEST_DIR/timeout_test.cc" -o "$PAM_DIR/timeout_test" "${PAM_LIBS[@]}"
+	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" "$TEST_DIR/timeout_test.cc" -o "$PAM_DIR/timeout_test" "${PAM_LIBS[@]}"
 	"$CXX" -shared -fPIC -x c "$TEST_DIR/fake_logind.c" -o "$PAM_DIR/fake_logind.so"
 	"$CXX" -shared -fPIC "${PAM_CFLAGS[@]}" -x c "$TEST_DIR/fake_uinput.c" -o "$PAM_DIR/fake_uinput.so"
 	link_daemon "$T/daemon"

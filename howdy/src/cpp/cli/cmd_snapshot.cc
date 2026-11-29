@@ -54,8 +54,8 @@ int run_snapshot(const Options& /*options*/, const std::vector<std::string>& ori
 			frames, {
 						S("GENERATED SNAPSHOT"),
 						std::string(S("Date: ")) + date.data(),
-						std::string(S("Dark threshold config: ")) + format_double(config.get_float("video", "dark_threshold", 60.0)),
-						std::string(S("Certainty config: ")) + format_double(config.get_float("face_authentication", "certainty", 75.0)),
+						std::string(S("Dark threshold config: ")) + format_double(config.get_float("video", "dark_threshold")),
+						std::string(S("Certainty config: ")) + format_double(config.get_float("face_authentication", "certainty")),
 					});
 	} catch (const std::exception& exc) {
 		throw CliError(exc.what());
