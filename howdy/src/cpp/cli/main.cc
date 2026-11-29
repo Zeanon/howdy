@@ -247,7 +247,8 @@ int main(int argc, char** argv) {
 	Options options = parse_arguments(original_arguments);
 
 	// The window can be started with sudo, it acts for the user that called it
-	const bool root_command = options.command == "config" || options.command == "set" || options.command == "disable" || options.command == "gui";
+	const bool root_command =
+		options.command == "config" || options.command == "set" || options.command == "disable" || options.command == "gui" || options.command == "snapshot";
 
 	if (options.user.empty()) {
 		// The test command runs as root through pkexec or sudo, but is meant for the

@@ -434,6 +434,8 @@ run "$HOWDY" snapshot
 expect "snapshot without root, exit code" "$code" 1
 expect_contains "snapshot needs root" "$output" "sudo howdy snapshot"
 expect_missing "and does not touch the camera" "$output" "Generated snapshot"
+run as_root env LOGNAME=root USER=root "$HOWDY" snapshot
+expect_contains "snapshot in a shell of root" "$output" "Generated snapshot saved as"
 run as_root "$HOWDY" snapshot
 expect_contains "snapshot" "$output" "Generated snapshot saved as"
 SNAPSHOT="$(tail -1 <<< "$output")"

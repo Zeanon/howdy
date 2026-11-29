@@ -111,7 +111,7 @@ args = parser.parse_args()
 # Save the args and user as builtins which can be accessed by the imports
 builtins.howdy_args = args
 
-root_commands = ["config", "set", "disable"]
+root_commands = ["config", "set", "disable", "snapshot"]
 
 if args.user is None:
 	# The test command runs as root through pkexec or sudo, but is meant for the user
