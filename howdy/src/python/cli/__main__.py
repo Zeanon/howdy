@@ -163,5 +163,5 @@ elif args.command == "snapshot":
 elif args.command == "test":
 	from . import test  # noqa: F401  (runs its command when it is imported)
 else:
-	print("Howdy 3.0.1")
+	print("Howdy @version@")
 # fmt: on

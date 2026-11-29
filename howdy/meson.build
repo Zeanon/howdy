@@ -1,5 +1,5 @@
 if meson.is_subproject()
-project('howdy', 'cpp', license: 'MIT', version: '3.0.1', meson_version: '>= 1.1.0', default_options: ['cpp_std=c++20'])
+project('howdy', 'cpp', license: 'MIT', version: '3.0.3', meson_version: '>= 1.1.0', default_options: ['cpp_std=c++20'])
 endif
 
 
@@ -7,7 +7,7 @@ datadir = get_option('prefix') / get_option('datadir') / 'howdy'
 py_conf = configuration_data(paths_dict)
 py_conf.set('data_dir', datadir)
 
-howdy_version = '3.0.1'
+howdy_version = '3.0.3'
 
 # Which Python components are installed. Only the Python files that these
 # components need are installed (see "Python sources" below)
@@ -710,7 +710,11 @@ if need_py
 
 	if need_py_cli
 		py_cli += [
-			'src/python/cli/__main__.py',
+			configure_file(
+				input: 'src/python/cli/__main__.py',
+				output: '__main__.py',
+				configuration: {'version': howdy_version},
+			),
 			configure_file(
 				input: 'src/python/cli/add.py',
 				output: 'add.py',

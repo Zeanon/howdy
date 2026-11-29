@@ -1536,8 +1536,8 @@ def cli_version(**environment):
 
 
 check("root alone is refused", "as root" in cli_version(), True)
-check("sudo acts for its user", cli_version(SUDO_USER="nobody"), "Howdy 3.0.1")
-check("doas too", cli_version(DOAS_USER="nobody"), "Howdy 3.0.1")
+check("sudo acts for its user", cli_version(SUDO_USER="nobody"), "Howdy test")
+check("doas too", cli_version(DOAS_USER="nobody"), "Howdy test")
 check("sudo of root is still root", "as root" in cli_version(SUDO_USER="root"), True)
 
 print("--- ffmpeg that does not deliver")
