@@ -1,5 +1,8 @@
 #include "config.hh"
 
+#include <cerrno>
+#include <cstdlib>
+
 #include "util.hh"
 
 namespace howdy {
@@ -28,10 +31,20 @@ double Config::get_float(const std::string& section, const std::string& key) con
 }
 
 std::optional<long> Config::get_optional_int(const std::string& section, const std::string& key) const {
-	if (trim(get(section, key)).empty()) {
+	const std::string value = trim(get(section, key));
+	if (value.empty()) {
 		return std::nullopt;
 	}
-	return get_int(section, key);
+	// Decimal or hex as INIReader reads numbers, but all of the value: a guess like 0 would change the
+	// camera
+	char* end = nullptr;
+	errno = 0;
+	const long number = std::strtol(value.c_str(), &end, 0);
+	if (*end != '\0' || errno == ERANGE) {
+		log(LOG_WARNING, "[" + section + "] " + key + " is not set, it is no number: " + value);
+		return std::nullopt;
+	}
+	return number;
 }
 
 std::string openvino_device(const Config& config) {

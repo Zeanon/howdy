@@ -47,6 +47,7 @@ jobs:
           SKIP_IMAGES: "1"
           HOWDY_PYTHON: /usr/bin/python3
         run: |
+          howdy/tests/daemon/run_config.sh
           howdy/tests/daemon/run_trusted_file.sh
           howdy/tests/daemon/run_model_crypto.sh
           howdy/tests/daemon/run_snapshot.sh

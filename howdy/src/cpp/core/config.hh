@@ -21,7 +21,7 @@ class Config {
 	[[nodiscard]] long get_int(const std::string& section, const std::string& key) const;
 	[[nodiscard]] double get_float(const std::string& section, const std::string& key) const;
 
-	// Unset or empty values yield std::nullopt.
+	// Unset or empty values yield std::nullopt, and so does a value that is no number.
 	[[nodiscard]] std::optional<long> get_optional_int(const std::string& section, const std::string& key) const;
 
 	[[nodiscard]] int parse_error() const {
