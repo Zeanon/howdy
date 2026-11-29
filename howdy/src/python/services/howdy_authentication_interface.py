@@ -857,11 +857,11 @@ class HowdyAuthenticator:
 			):
 				continue
 
-			if (
-				self.texture_detector is not None
-				and self.texture_detector(gsframe, fl) < self.texture_threshold
-			):
-				continue
+			if self.texture_detector is not None:
+				# No value means the face is outside of the frame, reject it
+				texture = self.texture_detector(gsframe, fl)
+				if texture is None or texture < self.texture_threshold:
+					continue
 
 			if self.micromotion_detector is not None:
 				if self.use_openvino:

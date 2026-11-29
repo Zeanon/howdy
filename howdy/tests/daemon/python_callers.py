@@ -1441,6 +1441,28 @@ check(
 )
 
 
+class Outside(anti_spoof_core.TextureDetector):
+	"""A face outside of the picture has no texture"""
+
+	def __call__(self, frame, face):
+		return None
+
+
+try:
+	result = authentication(
+		[0],
+		lambda n: [Face(0)],
+		texture_detector=Outside(),
+		texture_threshold=22.5,
+	)
+except TypeError:
+	result = "TypeError"
+check(
+	"a face without a texture is not taken",
+	result,
+	auth_module.HowdyStatus.Timeout,
+)
+
 print("--- howdy add with the CNN detector of dlib")
 from unittest import mock  # noqa: E402
 
