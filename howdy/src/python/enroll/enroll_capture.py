@@ -221,6 +221,8 @@ def capture_guided_samples(
 		face_locations = face_detector(overlay, 1)
 		overlay = np.zeros((*overlay.shape, 3), dtype=np.uint8)
 		for loc in face_locations:
+			# The CNN detector of dlib wraps the rectangle
+			loc = getattr(loc, "rect", loc)
 			half_width = (loc.right() - loc.left()) / 2
 			half_height = (loc.bottom() - loc.top()) / 2
 

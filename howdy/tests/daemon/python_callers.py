@@ -1440,6 +1440,67 @@ check(
 	auth_module.HowdyStatus.Timeout,
 )
 
+
+print("--- howdy add with the CNN detector of dlib")
+from unittest import mock  # noqa: E402
+
+from howdy import enroll_capture  # noqa: E402
+
+
+class Window:
+	"""The main loop of GLib, which only calls what updates the window"""
+
+	update = None
+
+	def run(self):
+		while Window.update():
+			time.sleep(0.005)
+
+	def quit(self):
+		pass
+
+
+def add_timeout(milliseconds, update):
+	Window.update = update
+
+
+gi = mock.MagicMock()
+gi.repository.GLib.MainLoop = Window
+gi.repository.GLib.timeout_add = add_timeout
+gi.repository.GLib.SOURCE_REMOVE = False
+gi.repository.GLib.SOURCE_CONTINUE = True
+rectangle = types.SimpleNamespace(
+	left=lambda: 10, right=lambda: 90, top=lambda: 10, bottom=lambda: 90
+)
+picture = np.random.default_rng(1).integers(60, 200, (240, 320), np.uint8)
+with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}):
+	try:
+		result = enroll_capture.capture_guided_samples(
+			say=lambda line: None,
+			use_cnn=True,
+			use_openvino=False,
+			face_encoder=types.SimpleNamespace(
+				compute_face_descriptor=lambda frame, shape, jitters: [0.5, 0.25]
+			),
+			# The CNN detector wraps the rectangle
+			face_detector=lambda frame, upsample: [
+				types.SimpleNamespace(rect=rectangle)
+			],
+			video_capture=types.SimpleNamespace(
+				read_frame=lambda: (np.dstack([picture] * 3), picture.copy())
+			),
+			pose_predictor=lambda frame, face: face,
+			dark_threshold=60,
+			dialog=mock.MagicMock(),
+			settle_seconds=0,
+			step_seconds=0,
+			init_wait_seconds=0,
+			end_wait_seconds=0,
+		)
+	except Exception as exc:
+		result = repr(exc)
+check("a model is recorded", result, [[0.5, 0.25]])
+
 print("--- a rubber stamp looks after the popup and the one who waits")
 
 from howdy import howdy_popup_interface as popup_module  # noqa: E402
