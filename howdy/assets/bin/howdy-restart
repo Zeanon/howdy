@@ -1,7 +1,12 @@
 #!/bin/bash
 
+# fprintd is stopped and started around a sleep, where it is installed. The authentication daemon of
+# Howdy goes on running, so that it is there at once after the wakeup, and loads its models anew if they
+# fail then. Built with -Dwakeup_restart_auth_daemon=true it is stopped and started as well: meson puts
+# the lines for that behind the ones of fprintd.
+
 # One call for each service: with a unit that does not exist systemctl does nothing with the others of
-# the same call. fprintd is not installed everywhere, it is left alone then.
+# the same call
 has_fprintd() {
     systemctl cat fprintd.service > /dev/null 2>&1
 }
@@ -9,17 +14,13 @@ has_fprintd() {
 case "$1" in
     pre)
         # Both at the same time, and waited for: the computer goes to sleep when they are stopped
-        has_fprintd && systemctl stop fprintd.service &
-        systemctl stop @howdy_authentication_service_name@ &
+        has_fprintd && systemctl stop fprintd.service &@stop_auth_daemon@
         wait
         ;;
     post)
-        # Restart the daemons without waiting for them. Howdy takes a few seconds
-        # (it loads its models first) and blocking here would hold the wakeup, and
-        # with it the frozen user sessions, until it is done. The PAM module waits
-        # for the daemon to come back instead.
-        has_fprintd && systemctl --no-block restart fprintd.service
-        systemctl --no-block restart @howdy_authentication_service_name@
+        # Without waiting for them: blocking here would hold the wakeup, and with it the frozen user
+        # sessions, until a daemon that is started anew has loaded its models. The PAM module waits for it.
+        has_fprintd && systemctl --no-block restart fprintd.service@restart_auth_daemon@
         ;;
 esac
 

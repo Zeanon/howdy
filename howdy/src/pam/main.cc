@@ -1113,7 +1113,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 * enrolled fingerprints and a reader are there), only what can be used is announced. Each method is
 	 * waited for on its own, until AVAILABILITY_WAIT after the start, so that a slow method holds back only
 	 * the messages that come after its own. A method that does not answer in time is not announced: the
-	 * face waits for a daemon that is still starting (after the computer woke up), and a user without a face
+	 * face waits for a daemon that is still starting (after a restart, say), and a user without a face
 	 * model would be told to look into the camera before the daemon says that there is nothing to look for.
 	 * The notices of a method come when it answers, so a slow one is announced then.
 	 */
@@ -1191,8 +1191,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			announce_fingerprint();
 		}
 
-		// A method that has not answered in time (the daemon of the face is still starting after the computer
-		// woke up) is announced when it does, if it can be used: without a face model there is nothing to say.
+		// A method that has not answered in time (the daemon of the face is still starting after a
+		// restart) is announced when it does, if it can be used: without a face model there is nothing to say.
 		// This does not wait for good: the method answers when its task ends (Unavailable at the latest, after
 		// the 20 seconds the face waits for its daemon), a success or an end of the authentication ends the wait,
 		// and so does the global timeout.

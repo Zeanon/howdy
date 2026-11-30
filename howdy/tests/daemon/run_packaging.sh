@@ -46,6 +46,34 @@ back_up "$WORK_DIR/pam/polkit-1" > /dev/null
 expect "the first backup stays" "$(cat "$WORK_DIR/pam/polkit-1.bak")" original
 expect "the second one has its own name" "$(cat "$WORK_DIR/pam/polkit-1.bak.1")" howdy
 
+echo "--- the sleep hook"
+# With a stand-in for systemctl that notes what it is asked, fprintd is installed
+HOOK="$WORK_DIR/hook"
+rm -rf "$HOOK"
+mkdir -p "$HOOK/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$HOOK" > "$HOOK/bin/systemctl"
+chmod +x "$HOOK/bin/systemctl"
+# What the hook asks for, with the lines meson puts in for wakeup_restart_auth_daemon or without them:
+# hook_calls <true|false> <pre|post>
+hook_calls() {
+	local script stop="" restart=""
+	if [ "$1" = true ]; then
+		stop=$'\n        systemctl stop howdy.service &'
+		restart=$'\n        systemctl --no-block restart howdy.service'
+	fi
+	script="$(< "$REPOSITORY/howdy/assets/bin/howdy-restart")"
+	script="${script//@stop_auth_daemon@/"$stop"}"
+	printf '%s\n' "${script//@restart_auth_daemon@/"$restart"}" > "$HOOK/hook"
+	: > "$HOOK/calls"
+	PATH="$HOOK/bin:$PATH" bash "$HOOK/hook" "$2" || echo "exit $?"
+	grep -v '^cat ' "$HOOK/calls" | sort | tr '\n' '|'
+}
+expect "before the sleep: fprintd only" "$(hook_calls false pre)" "stop fprintd.service|"
+expect "after the wakeup: fprintd only" "$(hook_calls false post)" "--no-block restart fprintd.service|"
+expect "with the daemon, before the sleep" "$(hook_calls true pre)" "stop fprintd.service|stop howdy.service|"
+expect "with the daemon, after the wakeup" "$(hook_calls true post)" \
+	"--no-block restart fprintd.service|--no-block restart howdy.service|"
+
 echo "--- the download of the OpenVINO models"
 # With stand-ins for the download, the checksum and Python. It wants to be root, which a user namespace gives
 if unshare -r true 2> /dev/null; then

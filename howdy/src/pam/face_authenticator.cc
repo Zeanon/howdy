@@ -22,7 +22,7 @@
 namespace {
 constexpr auto POLL_INTERVAL = std::chrono::milliseconds(50);
 constexpr auto NO_MATCH_WAIT_TIME = std::chrono::milliseconds(500);
-// The daemon is restarted when the computer wakes up and needs a few seconds to load. An authentication
+// A daemon that is restarted (an installation, an update) needs a few seconds to load. An authentication
 // that meets this waits for it so long (all in all, not for each time it goes away), then it fails.
 constexpr auto RECONNECT_TIMEOUT = std::chrono::seconds(20);
 constexpr auto RECONNECT_INTERVAL = std::chrono::milliseconds(250);
@@ -479,7 +479,7 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 
 		process_events(on_scanning);
 
-		// The daemon went away during the request (it is restarted, for example after the computer woke up):
+		// The daemon went away during the request (it is restarted, after an update for example):
 		// a new request, as long as it is back in time, and this is not one of the tries
 		if ((result_ == Result::Disconnected || result_ == Result::UnknownRequest) && !cancelled_ && std::chrono::steady_clock::now() < reconnect_deadline) {
 			howdy_log(LOG_NOTICE, "Face: the daemon went away, starting the request again");

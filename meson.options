@@ -19,7 +19,8 @@ option('log_path', type: 'string', value: '/var/log/howdy', description: 'Set th
 option('install_config', type: 'boolean', value: true, description: 'Install Howdy config file')
  
 option('install_pam_config', type: 'boolean', value: true, description: 'Install pam config file (for Debian/Ubuntu)')
-option('with_wakeup_hook', type: 'boolean', value: true, description: 'Install a wakeup hook to automatically restart howdy on system wakeup')
+option('with_wakeup_hook', type: 'boolean', value: true, description: 'Install a sleep hook that stops fprintd before the system sleeps and starts it after the wakeup')
+option('wakeup_restart_auth_daemon', type: 'boolean', value: false, description: 'The sleep hook also stops the Howdy authentication daemon before the system sleeps and starts it after the wakeup')
 option('install_selinux_module', type: 'boolean', value: false, yield: true, description: 'Build and install the SELinux policy module (needs checkmodule and semodule_package)')
 option('install_howdy_cli', type: 'boolean', value: true, yield: true, description: 'Install the howdy-cli manager script (interactive menu, needs bash)')
 option('install_polkit_dropin', type: 'boolean', value: true, yield: true, description: 'Install a systemd drop-in giving polkit-agent-helper@.service access to /dev/uinput')

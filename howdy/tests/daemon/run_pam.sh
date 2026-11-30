@@ -221,7 +221,7 @@ expect "the result of the face, the first method with a failed attempt" "$(resul
 echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- the daemon is restarted"
-# The daemon is restarted when the computer wakes up and is gone for a few seconds. The module waits
+# A daemon that is restarted is gone for a few seconds. The module waits
 # for it and asks again, it does not fail: a failure would be a failed attempt for the lock screen.
 stop_daemon() {
 	kill "$DAEMON_PID" 2> /dev/null || true
@@ -266,7 +266,7 @@ expect "and it took the time of the restart" "$([ $((SECONDS - started)) -ge 2 ]
 cp "$T/impostor.dat" "$MODEL"
 
 echo "--- the daemon starts late"
-# A daemon that is still starting (after the computer woke up) does not say yet whether the user has a face
+# A daemon that is still starting (after a restart) does not say yet whether the user has a face
 # model. The method that has not answered after a second is not announced, a user without a model would
 # be told to look into the camera. The notices of the face come when the daemon answers.
 echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"

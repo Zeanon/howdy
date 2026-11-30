@@ -976,10 +976,21 @@ install_data(
 )
 
 if get_option('with_wakeup_hook')
+	# Whole lines of the hook, each with the line break before it, or nothing
+	stop_auth_daemon = ''
+	restart_auth_daemon = ''
+	if get_option('wakeup_restart_auth_daemon')
+		stop_auth_daemon = '\n        systemctl stop @0@ &'.format(howdy_authentication_service_name)
+		restart_auth_daemon = '\n        systemctl --no-block restart @0@'.format(howdy_authentication_service_name)
+	endif
+	wakeup_hook_data = configuration_data({
+		'stop_auth_daemon': stop_auth_daemon,
+		'restart_auth_daemon': restart_auth_daemon,
+	})
 	howdy_restart = configure_file(
 		input: 'assets/bin/howdy-restart',
 		output: 'howdy-restart',
-		configuration: service_conf_data,
+		configuration: wakeup_hook_data,
 	)
 	install_data(
 		howdy_restart,
