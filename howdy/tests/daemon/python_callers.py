@@ -1463,6 +1463,59 @@ check(
 	auth_module.HowdyStatus.Timeout,
 )
 
+print("--- an error of the face recognition")
+
+
+def failed_authentication(used):
+	"""(status, whether the settings stay loaded, the models) of an authentication that
+	fails with an error, used says whether it has come to the face recognition"""
+	daemon = object.__new__(auth_module.HowdyAuthenticator)
+
+	def fail(*args):
+		daemon._models_used = used
+		raise RuntimeError("the device is lost")
+
+	daemon.__dict__.update(
+		_camera_lock=threading.Lock(),
+		_models_lock=threading.Lock(),
+		_initialized=True,
+		_model_options="loaded",
+		_load_if_needed=lambda changed: True,
+		_has_encodings=lambda username, sizes: True,
+		_encoding_size=lambda: 128,
+		_parse_args=lambda args, limit: auth_module.Args(auth_popup=False, timeout=1),
+		_authenticate=fail,
+		config=None,
+		video_capture=None,
+		ui_uid=None,
+		micromotion_detector=None,
+		texture_detector=None,
+		similarity_detector=None,
+	)
+	original = auth_module.VideoCapture
+	auth_module.VideoCapture = lambda config: types.SimpleNamespace(
+		release=lambda: None
+	)
+	try:
+		status = daemon.authenticate(
+			"someone", [], threading.Event(), auth_module.Timeout(0)
+		)
+	finally:
+		auth_module.VideoCapture = original
+	return status, daemon._initialized, daemon._model_options
+
+
+check(
+	"the models are loaded anew",
+	failed_authentication(True),
+	(auth_module.HowdyStatus.Error, False, None),
+)
+check(
+	"not after an error before it",
+	failed_authentication(False),
+	(auth_module.HowdyStatus.Error, True, "loaded"),
+)
+
 print("--- howdy add with the CNN detector of dlib")
 from unittest import mock  # noqa: E402
 

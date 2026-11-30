@@ -192,7 +192,7 @@ bool Authenticator::load_if_needed(bool changed) {
 		return backend_ != nullptr;
 	}
 
-	log(LOG_INFO, "Loading the changed config");
+	log(LOG_INFO, changed ? "Loading the changed config" : "Loading the config and the models anew");
 	try {
 		config_ = std::move(settled->second);
 		load_settings();
@@ -364,6 +364,7 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	const ScopeExit cleanup_on_exit([this] { cleanup(); });
 
 	Status status = Status::Error;
+	models_used_ = false;
 	try {
 		const Args parsed = parse_args(args, control.limit_timeout);
 
@@ -392,12 +393,26 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	} catch (const std::exception& exc) {
 		log(LOG_ERR, std::string("Howdy authentication failed with exception: ") + exc.what());
 		status = Status::Error;
+		discard_failed_models();
 	} catch (...) {
 		log(LOG_ERR, "Howdy authentication failed with an unknown exception");
 		status = Status::Error;
+		discard_failed_models();
 	}
 
 	return status;
+}
+
+void Authenticator::discard_failed_models() {
+	if (!models_used_) {
+		return;
+	}
+	// A GPU can lose what was loaded onto it, while the computer sleeps for example, and the daemon goes
+	// on running then
+	log(LOG_WARNING, "The models are loaded anew for the next authentication");
+	const std::lock_guard<std::mutex> lock(models_mutex_);
+	backend_.reset();
+	model_options_.reset();
 }
 
 void Authenticator::cleanup() {
@@ -601,6 +616,7 @@ Status Authenticator::run(const std::string& username, const Args& args, const R
 		rotate_frame(frame, rotate_, static_cast<int>(frames));
 		rotate_frame(gsframe, rotate_, static_cast<int>(frames));
 
+		models_used_ = true;
 #ifdef HOWDY_WITH_OPENVINO
 		if (spoof_detector_ && (*spoof_detector_)(frame) > anti_spoof_threshold_) {
 			continue;

@@ -198,7 +198,12 @@ class HowdyAuthenticator:
 				# The settings in use stay, without models there are none
 				return self._initialized
 
-			syslog.syslog(syslog.LOG_INFO, "Loading the changed config")
+			syslog.syslog(
+				syslog.LOG_INFO,
+				"Loading the changed config"
+				if changed
+				else "Loading the config and the models anew",
+			)
 			try:
 				self._load(text)
 			# The models end the process if they can't be loaded at its start
@@ -500,6 +505,7 @@ class HowdyAuthenticator:
 
 			try:
 				self._cleaned_up = False
+				self._models_used = False
 
 				args = self._parse_args(args, timeout.limit)
 				if self.similarity_detector is not None:
@@ -530,6 +536,7 @@ class HowdyAuthenticator:
 					syslog.LOG_ERR, "Howdy authentication failed with exception"
 				)
 				syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
+				self._discard_failed_models()
 				return HowdyStatus.Error
 			finally:
 				# Release the camera and terminate the auth UI if still running
@@ -558,6 +565,20 @@ class HowdyAuthenticator:
 					if self.ui_uid is not None:
 						self.auth_ui.Close(self.ui_uid)
 						self.ui_uid = None
+
+	def _discard_failed_models(self):
+		"""After an error of the face recognition the next authentication loads the
+		models anew. A GPU can lose what was loaded onto it, while the computer sleeps for
+		example, and the daemon goes on running then"""
+		if not self._models_used:
+			return
+		syslog.syslog(
+			syslog.LOG_WARNING,
+			"The models are loaded anew for the next authentication",
+		)
+		with self._models_lock:
+			self._model_options = None
+			self._initialized = False
 
 	def _keep_popup_alive(self):
 		if self.ui_uid is not None:
@@ -782,6 +803,7 @@ class HowdyAuthenticator:
 			frame = rotate_frame(frame, self.rotate, frames)
 			gsframe = rotate_frame(gsframe, self.rotate, frames)
 
+			self._models_used = True
 			if (
 				self.spoof_detector is not None
 				and self.spoof_detector(frame) > self.anti_spoof_threshold

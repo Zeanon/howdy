@@ -129,6 +129,8 @@ class Authenticator {
 	[[nodiscard]] Args parse_args(const std::vector<std::string>& args, bool limit_timeout) const;
 	Status run(const std::string& username, const Args& args, const RequestControl& control);
 	void cleanup();
+	// After an error of the face recognition the next authentication loads the models anew
+	void discard_failed_models();
 
 	PopupSink& popup_;
 	std::mutex camera_lock_;
@@ -142,6 +144,8 @@ class Authenticator {
 	// on another thread
 	mutable std::mutex models_mutex_;
 	std::unique_ptr<VideoCapture> video_capture_;
+	// The authentication that runs has come to the face recognition
+	bool models_used_ = false;
 	std::optional<std::uint32_t> ui_uid_;
 
 	std::unique_ptr<FaceBackend> backend_;

@@ -89,6 +89,12 @@ E "a config with a few options only: the default checks reject a picture" TIMEOU
 printf '[face_authentication]\nmicromotion_detection = false\ntexture_detection = false\nsimilarity_detection = false\ncertainty = perhaps\n' >> "$T/etc/config.ini"
 E "a value that can not be read: the one of the default config" SUCCESS
 change_config "${NOLIVE[@]}"
+# The face recognition fails with an error: the models are loaded anew for the next request
+change_config "${NOLIVE[@]}" face_authentication.texture_detection=true face_authentication.texture_detection_buffer_size=0
+E "the face recognition fails" ERROR
+E "and again, with models that were loaded anew" ERROR
+change_config "${NOLIVE[@]}"
+E "the repaired config" SUCCESS
 E "invalid argument" ERROR timeout=abc
 E "a threshold can not be set by an argument" SUCCESS certainty=1 confirmations=99 anti-spoof-threshold=0
 # The ffmpeg reader scales the picture to the size of the config, here only the width is set
