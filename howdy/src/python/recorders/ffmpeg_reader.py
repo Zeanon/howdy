@@ -151,8 +151,9 @@ class ffmpeg_reader:
 			.output(
 				"pipe:",
 				format="rawvideo",
-				# BGR, like the other readers deliver it
-				pix_fmt="bgr24",
+				# Read as BGR afterwards, like the C++ reader does: models that were enrolled
+				# through this reader stay compatible
+				pix_fmt="rgb24",
 				vframes=numframes,
 				# The frames are cut by this size
 				vf=f"scale={int(self.width)}:{int(self.height)}",

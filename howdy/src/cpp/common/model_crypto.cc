@@ -165,8 +165,7 @@ std::optional<std::string> read_model_file(const std::filesystem::path& path, co
 	}
 	if (!key.has_value()) {
 		throw std::runtime_error(
-			"The face models are encrypted, but the service has no " + std::string(MODELS_KEY_CREDENTIAL) +
-			" credential (see the models_key_credential option)");
+			"The face models are encrypted, but the service has no " + std::string(MODELS_KEY_CREDENTIAL) + " credential (see the models_key_file option)");
 	}
 	return decrypt_model_file(*key, username, *content);
 }
