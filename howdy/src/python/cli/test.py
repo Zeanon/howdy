@@ -292,15 +292,23 @@ def print_text(line_number, text):
 
 use_cnn = config.getboolean("face_authentication", "use_cnn")
 
+# The models of OpenVINO, None for a check that is off
+spoof_detector = None
+spoof_detector_flir = None
+
 if use_openvino:
 	try:
 		from .. import openvino_face  # type: ignore
 
 		user = builtins.howdy_args.user
-		spoof_detector_flir = openvino_face.SpoofDetectorFlir(
-			openvino_device, user=user
-		)
-		spoof_detector = openvino_face.SpoofDetector(openvino_device, user=user)
+		# Only the checks that are on, like the authentication: the model of one that
+		# is off may be missing
+		if config.getboolean("face_authentication", "use_damo_flir"):
+			spoof_detector_flir = openvino_face.SpoofDetectorFlir(
+				openvino_device, user=user
+			)
+		if config.getboolean("face_authentication", "use_anti_spoof"):
+			spoof_detector = openvino_face.SpoofDetector(openvino_device, user=user)
 		face_detector = openvino_face.FaceDetector(openvino_device, user=user)
 		face_encoder = openvino_face.FaceEncoder(openvino_device, user=user)
 		micromotion_detector = openvino_face.MicroMotionDetector(
@@ -499,7 +507,7 @@ try:
 			rec_tm = time.monotonic() - rec_tm
 
 			# The spoof detectors are models of OpenVINO
-			if use_openvino:
+			if spoof_detector is not None:
 				print(f"spoof: {round(spoof_detector(frame) * 100, 3)}%")  # Anpassen
 
 			# Loop though all faces and paint a ellipse around them
@@ -507,9 +515,11 @@ try:
 				if use_cnn and not use_openvino:
 					loc = loc.rect
 
-				if use_openvino:
+				if spoof_detector_flir is not None:
 					flir = spoof_detector_flir(frame, loc)
 					print(f"damo-flir: {round(flir * 100, 3)}%")
+
+				if use_openvino:
 					movement = micromotion_detector(frame, loc)
 				else:
 					movement = micromotion_detector(pose_predictor(frame, loc))

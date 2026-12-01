@@ -274,8 +274,13 @@ void setup_openvino([[maybe_unused]] const Config& config, [[maybe_unused]] Test
 	const std::string device = openvino_device(config);
 	try {
 		context.backend = create_openvino_backend(device, true);
-		context.spoof_detector = std::make_unique<SpoofDetector>(device);
-		context.spoof_detector_flir = std::make_unique<SpoofDetectorFlir>(device);
+		// Only the checks that are on, like the authentication: the model of one that is off may be missing
+		if (config.get_bool("face_authentication", "use_anti_spoof")) {
+			context.spoof_detector = std::make_unique<SpoofDetector>(device);
+		}
+		if (config.get_bool("face_authentication", "use_damo_flir")) {
+			context.spoof_detector_flir = std::make_unique<SpoofDetectorFlir>(device);
+		}
 		std::cout << "Using OpenVINO " << device << " for face detection and encoding" << '\n';
 	} catch (const ModelException& exc) {
 		// The message is printed to the console by main()
