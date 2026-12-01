@@ -353,6 +353,12 @@ gap=$(awk '/member=(Show|UpdateMessage|UpdateSubtext|Close)/ {
 END { if (!stamp) print "no stamp"; else print (longest < 0.9 ? "short" : longest) }' "$T/monitor.log")
 expect "no long pause between the signals" "$gap" short
 
+echo "--- empty durations in the config"
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+start_daemon "${NOLIVE[@]}" face_authentication.timeout= face_authentication.start_cooldown=
+E "the default ones are taken" SUCCESS
+
 echo "--- a client that goes while a rubber stamp waits"
 start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 10s failsafe"
 NOPOLL=5 E "the stamp is given up" KEEPALIVE_TIMEOUT

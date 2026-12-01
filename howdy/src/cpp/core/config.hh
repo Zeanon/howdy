@@ -17,6 +17,8 @@ class Config {
 	[[nodiscard]] bool has_own(const std::string& section, const std::string& key) const;
 
 	[[nodiscard]] std::string get(const std::string& section, const std::string& key) const;
+	// Like get(), for the options where an empty value is none
+	[[nodiscard]] std::string get_non_empty(const std::string& section, const std::string& key) const;
 	[[nodiscard]] bool get_bool(const std::string& section, const std::string& key) const;
 	[[nodiscard]] long get_int(const std::string& section, const std::string& key) const;
 	[[nodiscard]] double get_float(const std::string& section, const std::string& key) const;

@@ -1144,6 +1144,14 @@ check(
 	read_config(f"{WORK_DIR}/no-such-config").getint("snapshots", "max_snapshots"),
 	100,
 )
+from howdy.config_file import get_non_empty  # noqa: E402
+
+config = read_config(text="[video]\nopenvino_device =\n")
+check(
+	"an empty value: the default one",
+	get_non_empty(config, "video", "openvino_device"),
+	"GPU",
+)
 
 # Every option that is read has to be in the default config, else it is empty or off
 # without anybody noticing, and howdy set does not find it
@@ -1254,6 +1262,12 @@ check(
 	"the repaired config",
 	(request(), loaded),
 	(True, [False, True, True]),
+)
+write_config("use_cnn = true\ntimeout =\nstart_cooldown =\n")
+check(
+	"empty durations: the default ones",
+	(request(), daemon.timeout, daemon.start_cooldown),
+	(True, 4, 2),
 )
 # While an editor writes the file in place it is empty for a moment
 open(auth_module.paths_factory.config_file_path(), "w").close()

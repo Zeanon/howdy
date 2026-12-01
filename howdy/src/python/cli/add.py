@@ -17,7 +17,7 @@ from ..model_limits import (
 )
 from .. import enroll_helper
 from .. import paths_factory
-from ..config_file import read_config
+from ..config_file import read_config, get_non_empty
 from .. import enroll_capture
 from .list import list_models
 from .auth import check_authorization
@@ -91,7 +91,9 @@ async def _run(dialog=None):
 
 		use_cnn = config.getboolean("face_authentication", "use_cnn")
 		use_openvino = config.getboolean("face_authentication", "use_openvino")
-		openvino_device = config.get("video", "openvino_device").upper().strip('"')
+		openvino_device = (
+			get_non_empty(config, "video", "openvino_device").upper().strip('"')
+		)
 
 		pose_predictor = None
 

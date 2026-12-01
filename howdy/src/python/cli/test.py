@@ -17,7 +17,7 @@ from dbus_next import Message, MessageType, BusType
 
 from ..i18n import S  # type: ignore
 from .. import paths_factory  # type: ignore
-from ..config_file import read_config  # type: ignore
+from ..config_file import read_config, get_non_empty  # type: ignore
 from .. import anti_spoof_core  # type: ignore
 from ..exit_codes import CompareResult  # type: ignore
 from ..rotation import fixed_rotation, rotate_frame  # type: ignore
@@ -250,7 +250,7 @@ video_certainty = round(
 	5,
 )
 dark_threshold = config.getfloat("video", "dark_threshold")
-openvino_device = config.get("video", "openvino_device").upper().strip('"')
+openvino_device = get_non_empty(config, "video", "openvino_device").upper().strip('"')
 identical_threshold = (
 	config.getfloat("face_authentication", "identical_threshold") / 100
 )

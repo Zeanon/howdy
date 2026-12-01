@@ -212,8 +212,8 @@ void Authenticator::read_config() {
 
 	use_cnn_ = config_.get_bool(fa, "use_cnn");
 	use_openvino_ = config_.get_bool(fa, "use_openvino");
-	timeout_ = static_cast<double>(str_to_seconds(config_.get(fa, "timeout")));
-	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get(fa, "start_cooldown"))));
+	timeout_ = static_cast<double>(str_to_seconds(config_.get_non_empty(fa, "timeout")));
+	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get_non_empty(fa, "start_cooldown"))));
 	const double certainty = config_.get_float(fa, "certainty");
 	// The setup of an older version has written values of another scale (2.2 to 4.2)
 	if (certainty < 50) {

@@ -24,7 +24,7 @@ from dbus_next import DBusError, MessageType
 from dbus_next.service import ServiceInterface, method
 
 from .i18n import S
-from .config_file import read_config
+from .config_file import read_config, get_non_empty
 from . import paths_factory
 from . import snapshot
 from .caller import CallerError, is_privileged, may_access, query_caller_uid
@@ -262,12 +262,16 @@ class HowdyAuthenticator:
 		self.use_openvino = self.config.getboolean(
 			"face_authentication", "use_openvino"
 		)
-		self.timeout = str_to_seconds(self.config.get("face_authentication", "timeout"))
+		self.timeout = str_to_seconds(
+			get_non_empty(self.config, "face_authentication", "timeout")
+		)
 		# How long a caller without privileges has to wait after its authentication
 		# before it can start the next one, so it can not keep the camera busy
 		self.start_cooldown = max(
 			0,
-			str_to_seconds(self.config.get("face_authentication", "start_cooldown")),
+			str_to_seconds(
+				get_non_empty(self.config, "face_authentication", "start_cooldown")
+			),
 		)
 		certainty = self.config.getfloat("face_authentication", "certainty")
 		# The setup of an older version has written values of another scale (2.2 to 4.2)
@@ -357,7 +361,7 @@ class HowdyAuthenticator:
 		self.gtk_stdout = self.config.getboolean("debug", "gtk_stdout")
 		self.rotate = self.config.getint("video", "rotate")
 		self.openvino_device = (
-			self.config.get("video", "openvino_device").upper().strip('"')
+			get_non_empty(self.config, "video", "openvino_device").upper().strip('"')
 		)
 
 	def _parse_args(self, args, limit_timeout=False):

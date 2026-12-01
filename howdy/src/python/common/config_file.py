@@ -20,3 +20,14 @@ def read_config(path=None, text=None):
 	else:
 		config.read_string(text)
 	return config
+
+
+def get_non_empty(config, section, key):
+	"""Like config.get(), for the options where an empty value is none: it is the one
+	of the default config then"""
+	value = config.get(section, key)
+	if value:
+		return value
+	defaults = configparser.ConfigParser()
+	defaults.read_string(DEFAULT_CONFIG)
+	return defaults.get(section, key)
