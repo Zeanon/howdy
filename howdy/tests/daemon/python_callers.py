@@ -1009,6 +1009,13 @@ for name, stamp_rules, expected in (
 	ran.clear()
 	passed = rubberstamps.execute(rules, lambda **kwargs: None, broken)
 	check(name, (passed, ran), (bool(expected), expected))
+rules.read_dict({"rubberstamps": {"stamp_rules": "nod 1s failsafe"}})
+nod.run = lambda self: None
+check(
+	"a stamp without a result denies",
+	rubberstamps.execute(rules, lambda **kwargs: None, broken),
+	False,
+)
 nod.run = original_run
 
 check(

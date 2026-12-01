@@ -248,7 +248,8 @@ def execute(
 			print('Stamp "' + type + '" returned: ' + str(result))
 
 		# Abort authentication if the stamp returned false
-		if result is False:
+		# Only a stamp that says so lets the authentication pass, not one without a result
+		if result is not True:
 			if verbose:
 				print("Authentication aborted by rubber stamp")
 			return False
