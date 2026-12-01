@@ -73,6 +73,11 @@ expect "a value with special characters" "$(manager_set '[v]\nd = a\n' v d '/dev
 expect "the permissions are kept" "$(stat -c %a "$SETTINGS")" 640
 expect "no file is left beside it" "$(ls "$WORK_DIR" | grep -c '^manager\.ini')" 1
 
+echo "--- the menu of howdy-manager"
+sed 's|@config_file_path@|'"$SETTINGS"'|' "$MANAGER" > "$WORK_DIR/howdy-manager"
+TERM=dumb timeout 5 bash "$WORK_DIR/howdy-manager" < /dev/null > "$WORK_DIR/manager.log" 2>&1
+expect "the end of the input ends it" "$?" 0
+
 echo "--- the sleep hook"
 # With a stand-in for systemctl that notes what it is asked, fprintd is installed
 HOOK="$WORK_DIR/hook"

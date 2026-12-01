@@ -283,7 +283,8 @@ main_menu() {
     echo "C) Configure Howdy"
     echo "Q) Exit"
     echo
-    read -rp "Choose an option: " CHOICE
+    # Without more input (Ctrl+D) there is nothing left to choose
+    read -rp "Choose an option: " CHOICE || { echo; exit 0; }
 
     case "$CHOICE" in
         A|a) run_action add_face ;;
