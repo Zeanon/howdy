@@ -1,16 +1,95 @@
 # The config file over the default one, assets/config/config.ini, which is built in
 
+import re
+import syslog
 import configparser
 
 from . import paths_factory
 from .default_config import DEFAULT_CONFIG
 
+# The numbers as the C programs read them (strtol and strtod): decimal, hex with 0x,
+# and for whole numbers octal with a leading 0
+WHOLE_NUMBER = re.compile(
+	r"([+-]?)(?:0x([0-9a-f]+)|(0[0-7]*)|([1-9][0-9]*))", re.IGNORECASE
+)
+REAL_NUMBER = re.compile(
+	r"[+-]?(?:(?P<hex>0x(?:[0-9a-f]+(?:\.[0-9a-f]*)?|\.[0-9a-f]+)(?:p[+-]?[0-9]+)?)"
+	r"|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?|inf(?:inity)?|nan)",
+	re.IGNORECASE,
+)
+# The range of a long
+LOWEST, HIGHEST = -(2**63), 2**63 - 1
+
+_NO_FALLBACK = object()
+
+
+def _whole_number(match):
+	sign, hexadecimal, octal, decimal = match.groups()
+	if hexadecimal:
+		number = int(hexadecimal, 16)
+	else:
+		number = int(octal, 8) if octal else int(decimal)
+	return -number if sign == "-" else number
+
+
+def _parse_int(value):
+	"""The number the value starts with, None if it starts with none"""
+	match = WHOLE_NUMBER.match(value)
+	return min(max(_whole_number(match), LOWEST), HIGHEST) if match else None
+
+
+def _parse_float(value):
+	"""The number the value starts with, None if it starts with none"""
+	match = REAL_NUMBER.match(value)
+	if not match:
+		return None
+	return float.fromhex(match[0]) if match["hex"] else float(match[0])
+
+
+def _parse_boolean(value):
+	"""None for anything that is neither on nor off"""
+	return configparser.ConfigParser.BOOLEAN_STATES.get(value.lower())
+
+
+def _new_parser():
+	# A "%" is a character like any other, as for the C++ programs
+	return Config(interpolation=None)
+
+
+def _default(section, option):
+	defaults = _new_parser()
+	defaults.read_string(DEFAULT_CONFIG)
+	return defaults.get(section, option, fallback="")
+
+
+class Config(configparser.ConfigParser):
+	"""Numbers and switches are read like the C++ programs and the PAM module read
+	them (see layered_ini.hh): one that can not be read is the one of the default
+	config"""
+
+	def _read_as(self, section, option, parse, otherwise, fallback):
+		if fallback is not _NO_FALLBACK and not self.has_option(section, option):
+			return fallback
+		value = parse(self.get(section, option))
+		if value is None:
+			value = parse(_default(section, option))
+		return otherwise if value is None else value
+
+	def getint(self, section, option, fallback=_NO_FALLBACK):
+		return self._read_as(section, option, _parse_int, 0, fallback)
+
+	def getfloat(self, section, option, fallback=_NO_FALLBACK):
+		return self._read_as(section, option, _parse_float, 0.0, fallback)
+
+	def getboolean(self, section, option, fallback=_NO_FALLBACK):
+		return self._read_as(section, option, _parse_boolean, False, fallback)
+
 
 def read_config(path=None, text=None):
-	"""A ConfigParser with the options of the config file (of text, if it is given).
-	What the file does not have, and all of it if it can not be read, is taken from the
+	"""A Config with the options of the config file (of text, if it is given). What
+	the file does not have, and all of it if it can not be read, is taken from the
 	default config."""
-	config = configparser.ConfigParser()
+	config = _new_parser()
 	config.read_string(DEFAULT_CONFIG)
 	# Without it the frame rate of the camera is left alone, so that the setups of
 	# before the option do not change. New configs have it
@@ -25,9 +104,20 @@ def read_config(path=None, text=None):
 def get_non_empty(config, section, key):
 	"""Like config.get(), for the options where an empty value is none: it is the one
 	of the default config then"""
-	value = config.get(section, key)
-	if value:
-		return value
-	defaults = configparser.ConfigParser()
-	defaults.read_string(DEFAULT_CONFIG)
-	return defaults.get(section, key)
+	return config.get(section, key) or _default(section, key)
+
+
+def get_optional_int(config, section, key):
+	"""None if the option is not set or empty, and if it is no number: all of the
+	value has to be one, a guess would change the camera"""
+	value = config.get(section, key, fallback="").strip()
+	if not value:
+		return None
+	match = WHOLE_NUMBER.fullmatch(value)
+	if match and LOWEST <= (number := _whole_number(match)) <= HIGHEST:
+		return number
+	syslog.syslog(
+		syslog.LOG_WARNING,
+		f"[{section}] {key} is not set, it is no number: {value}",
+	)
+	return None

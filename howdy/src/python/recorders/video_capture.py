@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from ..i18n import S
-from ..config_file import read_config
+from ..config_file import read_config, get_optional_int
 
 
 # Class to provide boilerplate code to build a video recorder with the
@@ -186,9 +186,8 @@ class VideoCapture:
 			if self.fps != 0:
 				self.internal.set(cv2.CAP_PROP_FPS, self.fps)
 
-		# Empty is not set, as the C++ daemon takes it
-		brightness = self.config.get("video", "brightness", fallback="").strip()
-		self.brightness = int(brightness) if brightness else None
+		# Empty or no number is not set, as the C++ daemon takes it
+		self.brightness = get_optional_int(self.config, "video", "brightness")
 		if self.brightness is not None:
 			self.original_brightness = self.internal.get(cv2.CAP_PROP_BRIGHTNESS)
 			self.internal.set(cv2.CAP_PROP_BRIGHTNESS, self.brightness)

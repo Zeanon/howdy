@@ -1144,13 +1144,54 @@ check(
 	read_config(f"{WORK_DIR}/no-such-config").getint("snapshots", "max_snapshots"),
 	100,
 )
-from howdy.config_file import get_non_empty  # noqa: E402
+from howdy.config_file import get_non_empty, get_optional_int  # noqa: E402
 
 config = read_config(text="[video]\nopenvino_device =\n")
 check(
 	"an empty value: the default one",
 	get_non_empty(config, "video", "openvino_device"),
 	"GPU",
+)
+# The values of the C++ reader (INIReader), one that can not be read is the default one
+config = read_config(
+	text="[video]\nmax_height = 75%\nframe_width = 5abc\nframe_height = 010\n"
+	"exposure =\nraw_black_level = abc\nforce_mjpeg = perhaps\ndevice_fps = x\n"
+	"dark_threshold = .5\ndevice_path = /dev/%d\n"
+	"[face_authentication]\ncertainty =\nuse_anti_spoof = y\nuse_cnn = ON\n"
+)
+check(
+	"numbers are read like the C++ programs read them",
+	[
+		config.getfloat("video", "max_height"),
+		config.getint("video", "frame_width"),
+		config.getint("video", "frame_height"),
+		config.getfloat("video", "dark_threshold"),
+	],
+	[75.0, 5, 8, 0.5],
+)
+check(
+	"a number or a switch that can not be read: the default one",
+	[
+		config.getint("video", "exposure"),
+		config.getint("video", "raw_black_level"),
+		config.getboolean("video", "force_mjpeg"),
+		config.getint("video", "device_fps", fallback=0),
+		config.getfloat("face_authentication", "certainty"),
+		config.getboolean("face_authentication", "use_anti_spoof"),
+		config.getboolean("face_authentication", "use_cnn"),
+	],
+	[-1, 0, False, -1, 75.0, True, True],
+)
+check("a percent sign is a character", config.get("video", "device_path"), "/dev/%d")
+check(
+	"brightness is read like the C++ programs read it",
+	[
+		get_optional_int(
+			read_config(text=f"[video]\nbrightness = {value}\n"), "video", "brightness"
+		)
+		for value in ("", "50", "0", "-5", "0x20", "010", "auto", "50%", "09", "9" * 20)
+	],
+	[None, 50, 0, -5, 32, 8, None, None, None, None],
 )
 
 # Every option that is read has to be in the default config, else it is empty or off
@@ -1249,7 +1290,7 @@ check(
 	(request(), loaded),
 	(True, [False, True]),
 )
-write_config("use_cnn = perhaps\n")
+write_config("timeout = 2w\n")
 check("a value that can't be read", request(), False)
 check("and the next time", request(), False)
 check(

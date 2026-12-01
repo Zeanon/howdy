@@ -1,6 +1,6 @@
 from .i18n import S
 from . import paths_factory
-from howdy.config_file import read_config  # type: ignore
+from howdy.config_file import read_config, get_optional_int  # type: ignore
 
 from gi.repository import Gtk as gtk
 from gi.repository import GLib as glib
@@ -33,9 +33,8 @@ def on_page_switch(self, notebook, page, page_num):
 			print(S("Can't open camera"))
 
 		self.original_brightness = None
-		# Empty is not set
-		brightness = self.config.get("video", "brightness", fallback="").strip()
-		self.brightness = int(brightness) if brightness else None
+		# Empty or no number is not set
+		self.brightness = get_optional_int(self.config, "video", "brightness")
 		if self.brightness is not None:
 			self.original_brightness = self.capture.get(cv2.CAP_PROP_BRIGHTNESS)
 			self.capture.set(cv2.CAP_PROP_BRIGHTNESS, self.brightness)
