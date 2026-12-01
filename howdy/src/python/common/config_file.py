@@ -173,3 +173,25 @@ def get_optional_int(config, section, key):
 		f"[{section}] {key} is not set, it is no number: {value}",
 	)
 	return None
+
+
+def option_lines(lines, section, option):
+	"""(index, section) of every line that the readers take for the option, in the
+	section (in every one if it is ""): names count without regard to capitals, with
+	"=" or ":" behind them. An indented line behind an option belongs to its value."""
+	wanted = section.lower()
+	current, behind_option = "", False
+	for index, line in enumerate(lines):
+		if line.startswith("["):
+			current, behind_option = line[1:].split("]")[0].lower(), False
+			continue
+		text = line.strip()
+		if not text or text.startswith(("#", ";")):
+			continue
+		if line[0].isspace() and behind_option:
+			continue
+		name = re.match(r"([^=:]*)[=:]", text)
+		if name:
+			behind_option = True
+			if name[1].strip().lower() == option.lower() and wanted in ("", current):
+				yield index, current

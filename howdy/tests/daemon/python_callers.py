@@ -1223,6 +1223,26 @@ check(
 	),
 	(False, ""),
 )
+from howdy.config_file import option_lines  # noqa: E402
+
+lines = [
+	"[Core]\n",
+	"  Disabled=true\n",
+	"blacklist = a\n",
+	"  disabled = in the list\n",
+	"# disabled = no\n",
+	"disabled : false\n",
+	"[video]\n",
+	"disabled = true\n",
+]
+check(
+	"howdy set finds the lines that are read",
+	(
+		list(option_lines(lines, "CORE", "disabled")),
+		len(list(option_lines(lines, "", "disabled"))),
+	),
+	([(1, "core"), (5, "core")], 3),
+)
 check(
 	"brightness is read like the C++ programs read it",
 	[
@@ -2187,9 +2207,9 @@ for name, content, want in (
 		(0, "[core]\ndisabled = true\n"),
 	),
 	(
-		"written another way: an error",
-		"[core]\ndisabled=false\n",
-		(1, "[core]\ndisabled=false\n"),
+		"written another way",
+		"[Core]\nDisabled=False ; for now\n",
+		(0, "[Core]\ndisabled = true ; for now\n"),
 	),
 	("no such option: an error", "[core]\n", (1, "[core]\n")),
 	(
@@ -2198,9 +2218,9 @@ for name, content, want in (
 		(0, "[core]\n# disabled = false\ndisabled = true\n"),
 	),
 	(
-		"only a comment says it that way: an error",
-		"[core]\n# disabled = false\ndisabled=false\n",
-		(1, "[core]\n# disabled = false\ndisabled=false\n"),
+		"in another section: an error",
+		"[core]\n[video]\ndisabled = false\n",
+		(1, "[core]\n[video]\ndisabled = false\n"),
 	),
 ):
 	check(name, disable(content), want)

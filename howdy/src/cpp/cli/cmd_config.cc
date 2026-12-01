@@ -139,6 +139,47 @@ void remove_continuation(std::vector<std::string>& lines, std::size_t option_lin
 	}
 }
 
+// The lines that the readers take for the option, in the section (in every one if it is empty), with
+// the section each one is in: names count without regard to capitals, with "=" or ":" behind them.
+// An indented line behind an option belongs to its value.
+std::vector<std::pair<std::size_t, std::string>> option_lines(const std::vector<std::string>& lines, const std::string& section, const std::string& option) {
+	std::vector<std::pair<std::size_t, std::string>> found;
+	std::string current;
+	bool behind_option = false;
+	for (std::size_t i = 0; i < lines.size(); ++i) {
+		const std::string& line = lines[i];
+		if (line.starts_with("[")) {
+			current = lower(line.substr(1, line.find(']') - 1));
+			behind_option = false;
+			continue;
+		}
+		const std::string text = trim(line);
+		if (text.empty() || text.front() == '#' || text.front() == ';' || (behind_option && std::isspace(static_cast<unsigned char>(line.front())) != 0)) {
+			continue;
+		}
+		const std::size_t name_end = text.find_first_of("=:");
+		if (name_end == std::string::npos) {
+			continue;
+		}
+		behind_option = true;
+		if (lower(trim(text.substr(0, name_end))) == lower(option) && (section.empty() || lower(section) == current)) {
+			found.emplace_back(i, current);
+		}
+	}
+	return found;
+}
+
+// The comment behind the value of a line with the spaces in front of it, empty if there is none
+std::string inline_comment(const std::string& line) {
+	for (std::size_t i = 1; i < line.size(); ++i) {
+		if (line[i] == ';' && std::isspace(static_cast<unsigned char>(line[i - 1])) != 0) {
+			const std::size_t start = line.find_last_not_of(" \t", i - 1) + 1;
+			return line.substr(start, line.find_last_not_of(" \t\r\n") + 1 - start);
+		}
+	}
+	return "";
+}
+
 std::vector<std::string> load_config_lines() {
 	try {
 		return split_lines(read_file(config_path()));
@@ -339,23 +380,19 @@ int run_disable(const Options& options, const std::vector<std::string>& original
 	}
 
 	// Don't do anything when the state is already the requested one
-	if (out_value == current) {
+	if (out_value == lower(current)) {
 		throw CliError(std::string(S("The disable option has already been set to ")) + out_value);
 	}
 
-	// Only replace the line of the disable config, not a comment that says the same
-	const std::string search = "disabled = " + current;
-	const std::string replacement = "disabled = " + out_value;
+	// Only the lines of the option are replaced, not a comment that says the same
 	auto lines = load_config_lines();
-	bool replaced = false;
-	for (auto& line : lines) {
-		if (line.starts_with(search)) {
-			line.replace(0, search.size(), replacement);
-			replaced = true;
-		}
+	const auto found = option_lines(lines, "core", "disabled");
+	if (found.empty()) {
+		throw CliError("Could not find the \"disabled\" option in " + config_path().string());
 	}
-	if (!replaced) {
-		throw CliError("Could not find \"" + search + "\" in " + config_path().string());
+	for (const auto& [i, section] : found) {
+		// A comment behind the value stays
+		lines[i] = "disabled = " + out_value + inline_comment(lines[i]) + "\n";
 	}
 	save_config(lines);
 
@@ -396,18 +433,11 @@ int run_set(const Options& options, const std::vector<std::string>& original_arg
 
 	// The lines of the option and the sections they are in
 	auto lines = load_config_lines();
-	std::vector<std::size_t> found;
+	const auto found = option_lines(lines, section, option);
 	std::vector<std::string> sections;
-	std::string current;
-	for (std::size_t i = 0; i < lines.size(); ++i) {
-		const std::string& line = lines[i];
-		if (line.starts_with("[")) {
-			current = line.substr(1, line.find(']') - 1);
-		} else if (line.starts_with(option + " ") && (section.empty() || section == current)) {
-			found.push_back(i);
-			if (std::find(sections.begin(), sections.end(), current) == sections.end()) {
-				sections.push_back(current);
-			}
+	for (const auto& [i, current] : found) {
+		if (std::find(sections.begin(), sections.end(), current) == sections.end()) {
+			sections.push_back(current);
 		}
 	}
 
@@ -425,8 +455,8 @@ int run_set(const Options& options, const std::vector<std::string>& original_arg
 	}
 
 	// From the last one on, so that removing lines does not move the ones that are still to do
-	for (const std::size_t i : std::views::reverse(found)) {
-		lines[i] = option;
+	for (const auto& [i, current] : std::views::reverse(found)) {
+		lines[i] = lower(option);
 		lines[i] += " = ";
 		lines[i] += value;
 		lines[i] += "\n";

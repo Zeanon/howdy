@@ -8,6 +8,7 @@ import fileinput
 
 from ..i18n import S
 from .. import paths_factory
+from ..config_file import option_lines
 
 # Check if we have rootish rights
 # This is this far down the file so running the command for help is always possible
@@ -42,18 +43,8 @@ set_value = builtins.howdy_args.arguments[1]
 section, _, option = set_name.rpartition(".")
 
 
-def option_lines():
-	"""(number, section) of every line of the option in the wanted sections"""
-	current = ""
-	with open(config_path) as config_file:
-		for number, line in enumerate(config_file):
-			if line.startswith("["):
-				current = line[1:].split("]")[0]
-			elif line.startswith(option + " ") and section in ("", current):
-				yield number, current
-
-
-found = list(option_lines())
+with open(config_path) as config_file:
+	found = list(option_lines(config_file, section, option))
 
 # If we don't have the line it is not in the config file
 if not found:
@@ -92,6 +83,8 @@ removed = set(continuation_lines(numbers))
 for number, line in enumerate(fileinput.input([config_path], inplace=1)):
 	if number in removed:
 		continue
-	print(option + " = " + set_value + "\n" if number in numbers else line, end="")
+	if number in numbers:
+		line = option.lower() + " = " + set_value + "\n"
+	print(line, end="")
 
 print(S("Config option updated"))

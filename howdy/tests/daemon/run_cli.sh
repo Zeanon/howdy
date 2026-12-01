@@ -358,8 +358,16 @@ expect "enable" "$output" "Howdy has been enabled"
 expect_contains "config is enabled" "$(grep '^disabled' "$T/etc/config.ini")" "disabled = false"
 printf '[core]\n# disabled = false\ndisabled=false\n' > "$T/etc/config.ini"
 run as_root "$HOWDY" disable 1
-expect "disable, only a comment says it that way: exit code" "$code" 1
-expect "disable, the comment is not changed" "$(grep -c '^# disabled = false$' "$T/etc/config.ini")" 1
+expect "disable, written without spaces" "$(tr '\n' '|' < "$T/etc/config.ini")" "[core]|# disabled = false|disabled = true|"
+printf '[core]\n[video]\ndisabled = false\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" disable 1
+expect "disable, only in another section: exit code" "$code" 1
+printf '[Core]\n  Disabled:false ; for now\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" disable 1
+expect "disable, written another way" "$(tr '\n' '|' < "$T/etc/config.ini")" "[Core]|disabled = true ; for now|"
+printf '[Face_Authentication]\ncertainty=75\nwhitelist = a\n  certainty = x\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" set face_authentication.Certainty 90
+expect "set, written another way" "$(tr '\n' '|' < "$T/etc/config.ini")" "[Face_Authentication]|certainty = 90|whitelist = a|  certainty = x|"
 printf '[core]\n# disabled = false\ndisabled = false\n' > "$T/etc/config.ini"
 run as_root "$HOWDY" disable 1
 expect "disable changes the option, not the comment" "$(tr '\n' '|' < "$T/etc/config.ini")" "[core]|# disabled = false|disabled = true|"
