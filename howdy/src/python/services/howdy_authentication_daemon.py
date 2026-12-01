@@ -4,7 +4,7 @@ import asyncio
 from dbus_next.aio import MessageBus
 from dbus_next import BusType
 
-from .howdy_popup_interface import UIInterface
+from .howdy_popup_interface import ThreadsafeUI, UIInterface
 from .howdy_authentication_interface import (
 	AuthenticationInterface,
 	remember_sender,
@@ -21,7 +21,10 @@ async def main():
 
 	# Init the services once.
 	ui_service = UIInterface()
-	auth_service = AuthenticationInterface(ui_service, bus)
+	# It is used from the thread of the authentication
+	auth_service = AuthenticationInterface(
+		ThreadsafeUI(ui_service, asyncio.get_running_loop()), bus
+	)
 
 	# The authentication methods need to know who calls
 	bus.add_message_handler(remember_sender)

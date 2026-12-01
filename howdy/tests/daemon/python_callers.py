@@ -2256,6 +2256,50 @@ check(
 	[("howdy-gtk", ["howdy-gtk", "--force-onboarding"])],
 )
 
+# The signals of the popup are sent by the thread of the event loop
+from howdy.howdy_popup_interface import ThreadsafeUI  # noqa: E402
+
+
+async def signals_of_a_thread():
+	loop = asyncio.get_running_loop()
+	calls = []
+	stand_in = types.SimpleNamespace(
+		**{
+			name: lambda *args, name=name: calls.append(
+				(name, threading.current_thread() is threading.main_thread())
+			)
+			for name in (
+				"Show",
+				"update_message",
+				"update_subtext",
+				"keep_alive",
+				"Close",
+			)
+		}
+	)
+	ui = ThreadsafeUI(stand_in, loop)
+
+	def authentication():
+		ui.Show(1, "a")
+		ui.update_message(1, "b")
+		ui.update_subtext(1, "c")
+		ui.keep_alive(1)
+		ui.Close(1)
+
+	await loop.run_in_executor(None, authentication)
+	await asyncio.sleep(0)
+	return calls
+
+
+check(
+	"the popup signals are sent by the event loop, in order",
+	asyncio.run(signals_of_a_thread()),
+	[
+		(name, True)
+		for name in ("Show", "update_message", "update_subtext", "keep_alive", "Close")
+	],
+)
+
 print("--- the camera that is opened when the path does not work")
 
 

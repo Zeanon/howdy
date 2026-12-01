@@ -80,3 +80,30 @@ class UIInterface(ServiceInterface):
 	def Close(self, target_uid: "u") -> "u":  # type: ignore
 		self.last_state.pop(target_uid, None)
 		return target_uid
+
+
+class ThreadsafeUI:
+	"""A UIInterface for the thread of an authentication. The bus belongs to the thread
+	of the event loop, everything is done there, in the order of the calls"""
+
+	def __init__(self, ui, loop):
+		self.ui = ui
+		self.loop = loop
+
+	def _on_loop(self, method, *args):
+		self.loop.call_soon_threadsafe(method, *args)
+
+	def Show(self, target_uid, message):
+		self._on_loop(self.ui.Show, target_uid, message)
+
+	def update_message(self, target_uid, message):
+		self._on_loop(self.ui.update_message, target_uid, message)
+
+	def update_subtext(self, target_uid, subtext):
+		self._on_loop(self.ui.update_subtext, target_uid, subtext)
+
+	def keep_alive(self, target_uid):
+		self._on_loop(self.ui.keep_alive, target_uid)
+
+	def Close(self, target_uid):
+		self._on_loop(self.ui.Close, target_uid)
