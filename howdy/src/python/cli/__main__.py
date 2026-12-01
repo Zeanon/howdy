@@ -48,7 +48,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
 	"command",
 	help=S(
-		"The command option to execute, can be one of the following: add, clear, config, disable, list, remove, rename, snapshot, set, test or version."
+		"The command option to execute, can be one of the following: add, clear, config, disable, gui, list, remove, rename, snapshot, set, test or version."
 	),
 	metavar="command",
 	choices=[
@@ -56,6 +56,7 @@ parser.add_argument(
 		"clear",
 		"config",
 		"disable",
+		"gui",
 		"list",
 		"remove",
 		"rename",
@@ -98,6 +99,8 @@ parser.add_argument(
 )
 
 parser.add_argument("--gui", action="store_true")
+# For gui: the setup wizard, even though there are models
+parser.add_argument("--force-onboarding", action="store_true")
 
 # If we only have 1 argument we print the help text
 if len(sys.argv) < 2:
@@ -111,7 +114,8 @@ args = parser.parse_args()
 # Save the args and user as builtins which can be accessed by the imports
 builtins.howdy_args = args
 
-root_commands = ["config", "set", "disable", "snapshot"]
+# The window can be started with sudo, it acts for the user that called it
+root_commands = ["config", "set", "disable", "gui", "snapshot"]
 
 if args.user is None:
 	# The test command runs as root through pkexec or sudo, but is meant for the user
@@ -147,6 +151,14 @@ elif args.command == "config":
 	from . import config  # noqa: F401  (runs its command when it is imported)
 elif args.command == "disable":
 	from . import disable  # noqa: F401  (runs its command when it is imported)
+elif args.command == "gui":
+	# The window of this implementation is a program of its own
+	options = ["--force-onboarding"] if args.force_onboarding else []
+	try:
+		os.execvp("howdy-gtk", ["howdy-gtk", *options])
+	except OSError as exc:
+		print(f"Could not start howdy-gtk: {exc}")
+		sys.exit(1)
 elif args.command == "list":
 	from . import list
 	list.run()

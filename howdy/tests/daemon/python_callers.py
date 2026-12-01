@@ -2241,6 +2241,21 @@ with subprocess.Popen([launcher_path], stdout=subprocess.PIPE) as process:
 	output = process.stdout.read()
 check("Python is the process that was started", int(output), process.pid)
 
+# howdy gui starts the window, which is a program of its own
+started = []
+originals = os.execvp, sys.argv
+os.execvp = lambda program, arguments: started.append((program, arguments))
+sys.argv = ["howdy", "gui", "--force-onboarding"]
+try:
+	runpy.run_module("howdy.cli.__main__", run_name="__main__")
+finally:
+	os.execvp, sys.argv = originals
+check(
+	"howdy gui starts howdy-gtk",
+	started,
+	[("howdy-gtk", ["howdy-gtk", "--force-onboarding"])],
+)
+
 print("--- the camera that is opened when the path does not work")
 
 
