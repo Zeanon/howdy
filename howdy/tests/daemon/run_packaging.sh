@@ -78,6 +78,20 @@ sed 's|@config_file_path@|'"$SETTINGS"'|' "$MANAGER" > "$WORK_DIR/howdy-manager"
 TERM=dumb timeout 5 bash "$WORK_DIR/howdy-manager" < /dev/null > "$WORK_DIR/manager.log" 2>&1
 expect "the end of the input ends it" "$?" 0
 
+echo "--- the completion of howdy disable"
+# What is suggested after "howdy disable" with this config
+suggested() {
+	printf "$1" > "$SETTINGS"
+	sed 's|@config_path@|'"$SETTINGS"'|' "$REPOSITORY/howdy/assets/autocomplete/howdy.in" > "$WORK_DIR/completion"
+	bash -c '. "$1"; COMP_WORDS=(howdy disable ""); COMP_CWORD=2; _howdy; echo "$COMPREPLY"' bash "$WORK_DIR/completion"
+}
+expect "enabled" "$(suggested '[core]\ndisabled = false\n')" true
+expect "disabled" "$(suggested '[core]\ndisabled = true\n')" false
+expect "written another way" "$(suggested '[core]\n  Disabled:False ; for now\n')" true
+expect "the last line counts" "$(suggested '[core]\ndisabled = false\ndisabled=yes\n')" false
+expect "a comment does not count" "$(suggested '[core]\ndisabled = false\n# disabled = true\n')" true
+expect "without the option" "$(suggested '[core]\n')" true
+
 echo "--- the sleep hook"
 # With a stand-in for systemctl that notes what it is asked, fprintd is installed
 HOOK="$WORK_DIR/hook"
