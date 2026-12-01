@@ -46,6 +46,33 @@ back_up "$WORK_DIR/pam/polkit-1" > /dev/null
 expect "the first backup stays" "$(cat "$WORK_DIR/pam/polkit-1.bak")" original
 expect "the second one has its own name" "$(cat "$WORK_DIR/pam/polkit-1.bak.1")" howdy
 
+echo "--- set_config of howdy-manager"
+MANAGER="$REPOSITORY/howdy-cli/bin/howdy-manager.sh.in"
+SETTINGS="$WORK_DIR/manager.ini"
+# The config after set_config of the given lines: manager_set <content> <section> <key> <value>
+manager_set() {
+	printf "$1" > "$SETTINGS"
+	chmod 640 "$SETTINGS"
+	(
+		eval "$(sed -n '/^set_config()/,/^}/p' "$MANAGER")"
+		CONFIG_FILE="$SETTINGS"
+		shift
+		set_config "$@"
+	)
+	tr '\n' '|' < "$SETTINGS"
+}
+expect "the option is changed in its place" "$(manager_set '[video]\ntimeout = 1\n# c\nx = 2\n' video timeout 5)" "[video]|timeout = 5|# c|x = 2|"
+expect "only in its section" "$(manager_set '[a]\ntimeout = 1\n[b]\ntimeout = 2\n' b timeout 5)" "[a]|timeout = 1|[b]|timeout = 5|"
+expect "written another way" "$(manager_set '[Video]\n  Device_Path:/dev/video0\n' video device_path /dev/video9)" "[Video]|device_path = /dev/video9|"
+expect "there twice, once afterwards" "$(manager_set '[core]\ndisabled=false\nquiet = true\nDisabled = false\n' core disabled true)" "[core]|disabled = true|quiet = true|"
+expect "the lines of its value go with it" "$(manager_set '[v]\nd = a\n\n# c\n  b\ne = 1\n' v d z)" "[v]|d = z||# c|e = 1|"
+expect "a line of another value stays" "$(manager_set '[v]\nl = a\n  d = b\n' v d z)" "[v]|d = z|l = a|  d = b|"
+expect "added to its section" "$(manager_set '[core]\nquiet = true\n[v]\n' core disabled true)" "[core]|disabled = true|quiet = true|[v]|"
+expect "added with its section" "$(manager_set '[v]\n' core disabled true)" "[v]||[core]|disabled = true|"
+expect "a value with special characters" "$(manager_set '[v]\nd = a\n' v d '/dev/a&b|c\d')" '[v]|d = /dev/a&b|c\d|'
+expect "the permissions are kept" "$(stat -c %a "$SETTINGS")" 640
+expect "no file is left beside it" "$(ls "$WORK_DIR" | grep -c '^manager\.ini')" 1
+
 echo "--- the sleep hook"
 # With a stand-in for systemctl that notes what it is asked, fprintd is installed
 HOOK="$WORK_DIR/hook"

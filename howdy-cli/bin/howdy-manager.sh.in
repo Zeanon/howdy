@@ -204,20 +204,62 @@ config_menu() {
 }
 
 # set_config <section> <key> <value>: changes the option in its section only, several sections
-# have a "timeout", and adds it to the section (or the section) if it is not there
+# have a "timeout", and adds it to the section (or the section) if it is not there. The lines are
+# found like Howdy reads them: names count without regard to capitals, with "=" or ":" behind them,
+# and indented lines behind an option belong to its value. Afterwards the option is there once.
 set_config() {
-    local section="$1" key="$2" value="$3" config="$CONFIG_FILE"
+    local section="$1" key="$2" value="$3" config="$CONFIG_FILE" new
 
-    if sed -n "/^\[$section\]/,/^\[/p" "$config" | grep -q "^$key *="; then
-        sed -i "/^\[$section\]/,/^\[/ s|^$key *=.*|$key = $value|" "$config"
-    elif grep -q "^\[$section\]" "$config"; then
-        sed -i "/^\[$section\]/a $key = $value" "$config"
-    else
-        printf '\n[%s]\n%s = %s\n' "$section" "$key" "$value" >> "$config"
-    fi
+    # Next to the config, so that it takes its place at once
+    new="$(mktemp -- "$config.XXXXXX")" || return 1
+    SECTION="$section" KEY="$key" VALUE="$value" awk '
+        BEGIN {
+            section = tolower(ENVIRON["SECTION"])
+            key = tolower(ENVIRON["KEY"])
+            setting = key " = " ENVIRON["VALUE"]
+        }
+        { lines[NR] = $0 }
+        /^\[/ {
+            current = tolower(substr($0, 2))
+            sub(/\].*/, "", current)
+            behind = 0
+            in_value = 0
+            if (current == section && !header) header = NR
+            next
+        }
+        {
+            text = $0
+            sub(/^[ \t\r]+/, "", text)
+            if (text == "" || text ~ /^[#;]/) next
+            if (behind && $0 ~ /^[ \t]/) {
+                if (in_value) old[NR] = 1
+                next
+            }
+            in_value = 0
+            if (!match(text, /[=:]/)) next
+            behind = 1
+            name = substr(text, 1, RSTART - 1)
+            sub(/[ \t]+$/, "", name)
+            if (current == section && tolower(name) == key) {
+                old[NR] = 1
+                in_value = 1
+                if (!first) first = NR
+            }
+        }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (i == first) print setting
+                if (!(i in old)) print lines[i]
+                if (i == header && !first) print setting
+            }
+            if (!first && !header) printf "\n[%s]\n%s\n", ENVIRON["SECTION"], setting
+        }
+    ' "$config" > "$new" &&
+        chmod --reference="$config" -- "$new" &&
+        chown --reference="$config" -- "$new" &&
+        mv -f -- "$new" "$config" ||
+        { rm -f -- "$new"; return 1; }
 }
-
-
 
 # ----------------------------
 # Main Menu
