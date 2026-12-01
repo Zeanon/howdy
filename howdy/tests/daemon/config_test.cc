@@ -48,6 +48,9 @@ int main() {
 	expect("twice: the last text counts", config.get("video", "device_path") == "/dev/video2");
 	expect("twice, the last one can not be read: the default one", config.get_int("video", "rotate") == 0);
 	expect("a list takes all of its lines", config.get("core", "blacklist") == "alice\nbob");
+	std::ofstream(path) << "[rubberstamps]\nenabled = true\nenabled =\n[video]\ndevice_path = /dev/video2\ndevice_path =\n";
+	const howdy::Config emptied(path);
+	expect("twice, the last one empty", !emptied.get_bool("rubberstamps", "enabled") && emptied.get("video", "device_path").empty());
 
 	return failed ? 1 : 0;
 }

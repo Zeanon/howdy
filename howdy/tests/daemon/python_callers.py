@@ -1211,6 +1211,18 @@ check(
 	],
 	[["alice", "bob"], ["", "nod 5s failsafe", "hotkey 5s failsafe"]],
 )
+config = read_config(
+	text="[rubberstamps]\nenabled = true\nenabled =\n"
+	"[video]\ndevice_path = /dev/video2\ndevice_path =\n"
+)
+check(
+	"twice, the last one empty: as in C++",
+	(
+		config.getboolean("rubberstamps", "enabled"),
+		config.get("video", "device_path"),
+	),
+	(False, ""),
+)
 check(
 	"brightness is read like the C++ programs read it",
 	[

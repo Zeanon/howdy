@@ -33,11 +33,12 @@ SECTION_LINE = re.compile(r"^\[[^\]\n]*\]", re.MULTILINE)
 
 
 class _Appending(dict):
-	"""An option that the file has twice keeps both values, as lines of one, as
-	INIReader does"""
+	"""A list that the file has twice keeps both values, as lines of one, as INIReader
+	does. Of every other option the last one stays, also if it is empty"""
 
 	def __setitem__(self, key, value):
-		if isinstance(value, list) and isinstance(self.get(key), list):
+		list_option = any(key == option for _, option in LISTS)
+		if list_option and isinstance(value, list) and isinstance(self.get(key), list):
 			value = self[key] + value
 		super().__setitem__(key, value)
 
