@@ -407,7 +407,7 @@ The first start compiles the models for your device. The result is cached in `op
 
 ## Configuration
 
-All options are documented in the comments of `config.ini`. An option that your config does not have, or a number or switch that can not be read, has the value of the default config, `howdy/assets/config/config.ini`, which is built into the programs; the one exception is `device_fps`, without which the frame rate of the camera is left alone. Some highlights:
+All options are documented in the comments of `config.ini`. An option that your config does not have, or a number or switch that can not be read, has the value of the default config, `howdy/assets/config/config.ini`, which is built into the programs; the one exception is `device_fps`, without which the frame rate of the camera is left alone. Of an option that is there twice the last line counts, the lists (`whitelist`, `blacklist`, `stamp_rules`) take all of them. Some highlights:
 
 | Section | Option | Description |
 |---------|--------|-------------|

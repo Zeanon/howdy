@@ -22,8 +22,24 @@ LOWEST, HIGHEST = -(2**63), 2**63 - 1
 
 _NO_FALLBACK = object()
 
+# The lists, whose value can go on over several lines
+LISTS = {
+	("core", "whitelist"),
+	("core", "blacklist"),
+	("rubberstamps", "stamp_rules"),
+}
 # The names of the sections are read without regard to capitals, as INIReader does
 SECTION_LINE = re.compile(r"^\[[^\]\n]*\]", re.MULTILINE)
+
+
+class _Appending(dict):
+	"""An option that the file has twice keeps both values, as lines of one, as
+	INIReader does"""
+
+	def __setitem__(self, key, value):
+		if isinstance(value, list) and isinstance(self.get(key), list):
+			value = self[key] + value
+		super().__setitem__(key, value)
 
 
 def _whole_number(match):
@@ -55,9 +71,14 @@ def _parse_boolean(value):
 
 
 def _new_parser():
-	# As INIReader reads it for the C++ programs: "%" is a character like any other, and
-	# a ";" behind a space starts a comment
-	return Config(interpolation=None, inline_comment_prefixes=(";",))
+	# As INIReader reads it for the C++ programs: "%" is a character like any other, a
+	# ";" behind a space starts a comment, and an option may be there twice
+	return Config(
+		interpolation=None,
+		inline_comment_prefixes=(";",),
+		strict=False,
+		dict_type=_Appending,
+	)
 
 
 def _read(config, text):
@@ -80,9 +101,16 @@ def _default(section, option):
 
 
 class Config(configparser.ConfigParser):
-	"""Numbers and switches are read like the C++ programs and the PAM module read
-	them (see layered_ini.hh): one that can not be read is the one of the default
+	"""The values are read like the C++ programs and the PAM module read them (see
+	layered_ini.hh): of an option that is there twice the last line counts, except for
+	the lists, and a number or a switch that can not be read is the one of the default
 	config"""
+
+	def get(self, section, option, **kwargs):
+		value = super().get(section, option, **kwargs)
+		if isinstance(value, str) and (section, option.lower()) not in LISTS:
+			return value.rsplit("\n", 1)[-1]
+		return value
 
 	def _read_as(self, section, option, parse, otherwise, fallback):
 		if fallback is not _NO_FALLBACK and not self.has_option(section, option):

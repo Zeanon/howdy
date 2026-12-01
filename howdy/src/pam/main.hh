@@ -52,14 +52,15 @@ inline Workaround get_workaround(const std::string& workaround) {
 	return Workaround::Off;
 }
 
-// The names of a list like "alice, bob", also if the value or the names are in quotes: neither spaces
+// The names of a list like "alice, bob", also on several lines and if the value or the names are in quotes: neither spaces
 // nor quotes are part of a user name, and a name with one would not keep anybody out
 inline std::set<std::string> split_string(const std::string& str, const char& delimiter) {
 	static constexpr std::string_view AROUND = " \t\r\n\"'";
 	const std::string_view list(str);
 	std::set<std::string> tokens;
 	for (std::size_t start = 0; start < list.size();) {
-		const std::size_t end = std::min(list.find(delimiter, start), list.size());
+		const std::array<char, 2> separators{delimiter, '\n'};
+		const std::size_t end = std::min(list.find_first_of(std::string_view(separators.data(), separators.size()), start), list.size());
 		const std::string_view token = list.substr(start, end - start);
 		const std::size_t first = token.find_first_not_of(AROUND);
 		if (first != std::string_view::npos) {

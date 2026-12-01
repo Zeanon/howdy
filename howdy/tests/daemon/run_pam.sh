@@ -929,6 +929,12 @@ for list in "$USER_NAME" "somebody, $USER_NAME" "\"somebody,$USER_NAME\"" "\"$US
 	run_pam
 	expect "blacklist = $list: skipped" "$(result_of)" 6
 done
+# A list that is there twice takes the names of both lines
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" "core.blacklist=$USER_NAME"
+sed -i '/^blacklist/a blacklist = somebody' "$T/etc/config.ini"
+chmod 644 "$T/etc/config.ini"
+run_pam
+expect "a blacklist that is there twice: both count" "$(result_of)" 6
 "$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" 'core.whitelist=""' "core.blacklist=somebody"
 chmod 644 "$T/etc/config.ini"
 run_pam

@@ -1183,10 +1183,12 @@ check(
 	[-1, 0, False, -1, 75.0, True, True],
 )
 check("a percent sign is a character", config.get("video", "device_path"), "/dev/%d")
-# As INIReader reads them
+# As INIReader reads them, see config_test.cc
 config = read_config(
-	text="[RubberStamps]\nenabled = true ; with the nod\n"
-	"[Video]\ndevice_path = /dev/video2 ; ir\n"
+	text="[core]\ndisabled = false\ndisabled = true ; for now\nblacklist = alice\n"
+	"blacklist = bob\n[RubberStamps]\nenabled = true ; with the nod\n"
+	"stamp_rules =\n\tnod 5s failsafe ; nod\nstamp_rules = hotkey 5s failsafe\n"
+	"[Video]\nframe_width = 100\nframe_width = 0x20\ndevice_path = /dev/video2 ; ir\n"
 )
 check(
 	"a comment behind a value and capitals in a section",
@@ -1195,6 +1197,19 @@ check(
 		config.get("video", "device_path"),
 	),
 	(True, "/dev/video2"),
+)
+check(
+	"twice: the last one counts",
+	(config.getboolean("core", "disabled"), config.getint("video", "frame_width")),
+	(True, 32),
+)
+check(
+	"a list takes all of its lines",
+	[
+		config.get("core", "blacklist").split(),
+		config.get("rubberstamps", "stamp_rules").split("\n"),
+	],
+	[["alice", "bob"], ["", "nod 5s failsafe", "hotkey 5s failsafe"]],
 )
 check(
 	"brightness is read like the C++ programs read it",

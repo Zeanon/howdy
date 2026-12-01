@@ -1,4 +1,4 @@
-// Test of the numbers of the config that may be unset: Config::get_optional_int().
+// Test of how the config is read: Config::get_optional_int(), and options that are there twice or have comments.
 #include <cstdio>
 #include <fstream>
 #include <optional>
@@ -32,6 +32,22 @@ int main() {
 	check("brightness = auto", std::nullopt);
 	check("brightness = 50%", std::nullopt);
 	check("brightness = 99999999999999999999", std::nullopt);
+
+	// An option that is there twice, a comment behind a value and a list over several lines
+	std::ofstream(path) << "[core]\ndisabled = false\ndisabled = true ; for now\nverbose = true\nverbose = false\n"
+						   "blacklist = alice\nblacklist = bob\n[Video]\nframe_width = 100\nframe_width = 0x20\n"
+						   "max_height = 10\nmax_height = 75.5\ndevice_path = /dev/video0\ndevice_path = /dev/video2 ; ir\n"
+						   "rotate = 3\nrotate = x\n";
+	const howdy::Config config(path);
+	const auto expect = [&](const char* name, bool ok) {
+		failed = failed || !ok;
+		std::printf("%s  %s\n", ok ? "PASS" : "FAIL", name);
+	};
+	expect("twice: the last switch counts", config.get_bool("core", "disabled") && !config.get_bool("core", "verbose"));
+	expect("twice: the last number counts", config.get_int("video", "frame_width") == 32 && config.get_float("video", "max_height") == 75.5);
+	expect("twice: the last text counts", config.get("video", "device_path") == "/dev/video2");
+	expect("twice, the last one can not be read: the default one", config.get_int("video", "rotate") == 0);
+	expect("a list takes all of its lines", config.get("core", "blacklist") == "alice\nbob");
 
 	return failed ? 1 : 0;
 }
