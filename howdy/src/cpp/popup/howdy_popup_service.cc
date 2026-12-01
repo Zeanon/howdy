@@ -5,7 +5,9 @@
 #include <pango/pangocairo.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -445,7 +447,7 @@ class PopupService final {
 		return exit_code_;
 	}
 
-	// The screen was unlocked: the service is to be set up anew
+	// The screen was unlocked: the process is to be started anew
 	[[nodiscard]] bool restart_requested() const {
 		return restart_;
 	}
@@ -611,7 +613,7 @@ class PopupService final {
 
 		log_message(LOG_INFO, "Screen unlocked; restarting authentication popup");
 
-		// Ends run(), main() sets up a new service
+		// Ends run(), main() replaces the process
 		self->restart_ = true;
 		g_main_loop_quit(self->loop_);
 
@@ -636,15 +638,23 @@ int main(int argc, char** argv) {
 	}
 
 	try {
-		// A new service after every unlock of the screen, in this process: systemd does
-		// not have to start it again
 		int result = 0;
-		bool restart = true;
-		while (restart) {
+		bool restart = false;
+		{
 			PopupService service;
 
 			result = service.run();
 			restart = service.restart_requested();
+		}
+
+		// A new process after every unlock of the screen, also for a new connection to the
+		// display. It keeps its ID, systemd does not have to start it again
+		if (restart) {
+			execv("/proc/self/exe", argv);
+
+			// The exit code lets systemd start it
+			log_message(LOG_ERR, std::string("Unable to restart the popup process: ") + std::strerror(errno));
+			result = 1;
 		}
 
 		closelog();
