@@ -854,6 +854,14 @@ touch "$T/answer_prompt"
 wait "$pam_pid" || true
 OUT=$(cat "$T/pam_background.out")
 expect "the face wins while the prompt is open: the next module gets no password" "$(result_of) $(grep -o 'AUTHTOK [a-z]*' <<< "$OUT" || true)" "0 AUTHTOK unset"
+# A wrong password that a module before has left: the next try asks for one, and the module after this one
+# gets the one that was there
+printf 'auth optional %s\n' "$PAM_DIR/fake_pam_unix.so set_authtok" > "$CONFDIR/howdy-test"
+printf 'auth optional %s\n' "$PAM_DIR/pam_howdy.so face-auth=false fingerprint=false password password:nodelay password:max-tries=2 workaround=off" \
+	"$PAM_DIR/fake_pam_unix.so show_authtok" >> "$CONFDIR/howdy-test"
+run_pam
+expect "a password that is there already: asked for another one at the next try" "$(grep -c '^MSG 1:' <<< "$OUT" || true)" 1
+expect "a password that is there already: the next module still has one" "$(grep -o 'AUTHTOK [a-z]*' <<< "$OUT" || true)" "AUTHTOK set"
 # A prompt that can not be answered is not asked again at once, also without a delay and without a limit
 PAM_TEST_PROMPT_FAIL=1 with_options face-auth=false fingerprint=false password password:nodelay password:max-tries=-1 global-timeout=3
 prompts=$(grep -c '^MSG 1:' <<< "$OUT" || true)

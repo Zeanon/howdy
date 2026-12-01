@@ -640,11 +640,13 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 					// The wrong password is not for the next try, and not for a module that comes after this one.
 					// pam_set_item() overwrites and frees it, a pointer that is only put back would leave it in
 					// memory. (The one of the last try stays, see drop_wrong_password().)
+					// Without one pam_unix asks for it. One that was there before is only set aside for that,
+					// see restore_authtok()
 					if (retries < max_password_tries) {
-						if (orig_authtok == nullptr) {
-							pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
+						if (orig_authtok != nullptr && pam_handle->authtok == orig_authtok) {
+							pam_handle->authtok = nullptr;
 						} else {
-							pam_handle->authtok = orig_authtok;
+							pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
 						}
 					}
 				}
@@ -671,6 +673,15 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 						conv_function(PAM_ERROR_MSG, S("Password authentication failed"));
 					}
 				}
+			}
+
+			// A password that was typed is the right one: it stays, and the one that was there before is wiped
+			if (success && orig_authtok != nullptr && pam_handle->authtok != orig_authtok) {
+				char* typed = pam_handle->authtok;
+				pam_handle->authtok = orig_authtok;
+				pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
+				pam_handle->authtok = typed;
+				orig_authtok = nullptr;
 			}
 
 			{
@@ -932,6 +943,9 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		howdy_task.stop(false);
 		// cancel() was called above, the thread of the fingerprint ends by itself and puts the reader back
 		fingerprint_task.stop(false);
+
+		// For the modules after this one, as it was
+		restore_authtok();
 
 		// All tasks are over
 		return failure_status();
@@ -1292,6 +1306,18 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		}
 	}
 
+	/**
+	 * Puts the password back that was there before the password task, one that was typed since is wiped.
+	 * Only after the password task has ended.
+	 */
+	void restore_authtok() {
+		if (orig_authtok == nullptr || pam_handle->authtok == orig_authtok) {
+			return;
+		}
+		pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
+		pam_handle->authtok = orig_authtok;
+	}
+
 	// Presses Enter until the password task has ended, up to max_enter_tries times, and tells the user if that
 	// did not end it
 	void end_prompt_with_enter() {
@@ -1354,9 +1380,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 
 		// reset the terminal flags, so input does not stay hidden for example
 		terminal.restore_flags();
-		if (orig_authtok != nullptr) {
-			pam_handle->authtok = orig_authtok;
-		}
+		restore_authtok();
 	}
 };
 
