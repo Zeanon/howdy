@@ -170,6 +170,9 @@ class PopupWindow final {
 
 		gtk_widget_queue_draw(drawing_area_);
 
+		// The monitors may have changed since the window was shown the last time
+		position_window();
+
 		gtk_widget_show_all(window_);
 
 		start_timeout();
