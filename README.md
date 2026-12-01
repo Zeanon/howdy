@@ -253,7 +253,7 @@ It calls `sudo` where needed. In detail it:
 
 Other arguments are refused, build options are set with `meson configure build -D...`. Without a build directory it sets one up first. Add `--reconfigure` to remove and recreate it, the options that were chosen for it (`-D...`) are kept.
 
-At the end the script tells you to run the model installers if the face models are not installed yet, see below. Without the installer script you can also install manually with `sudo meson install -C build`.
+At the end the script tells you to run the model installers if the face models are not installed yet, see below. Without the installer script you can also install manually with `sudo meson install -C build`. That does not create the key of the [face model encryption](#encrypting-the-face-models), without which the services do not start: run `./install.sh`, or build with `-Dmodels_key_file=`.
 
 Howdy is installed to `/usr/local/lib/<multiarch>/Howdy`, the configuration to `/usr/local/etc/howdy`, the PAM module to the `security` directory below the library directory of the system (`/lib/<multiarch>/security` on Debian and Ubuntu) and the models to `/usr/local/share/howdy`. All of these locations can be changed, see [Build options](#build-options).
 
