@@ -1183,6 +1183,19 @@ check(
 	[-1, 0, False, -1, 75.0, True, True],
 )
 check("a percent sign is a character", config.get("video", "device_path"), "/dev/%d")
+# As INIReader reads them
+config = read_config(
+	text="[RubberStamps]\nenabled = true ; with the nod\n"
+	"[Video]\ndevice_path = /dev/video2 ; ir\n"
+)
+check(
+	"a comment behind a value and capitals in a section",
+	(
+		config.getboolean("rubberstamps", "enabled"),
+		config.get("video", "device_path"),
+	),
+	(True, "/dev/video2"),
+)
 check(
 	"brightness is read like the C++ programs read it",
 	[

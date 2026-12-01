@@ -22,6 +22,9 @@ LOWEST, HIGHEST = -(2**63), 2**63 - 1
 
 _NO_FALLBACK = object()
 
+# The names of the sections are read without regard to capitals, as INIReader does
+SECTION_LINE = re.compile(r"^\[[^\]\n]*\]", re.MULTILINE)
+
 
 def _whole_number(match):
 	sign, hexadecimal, octal, decimal = match.groups()
@@ -52,8 +55,22 @@ def _parse_boolean(value):
 
 
 def _new_parser():
-	# A "%" is a character like any other, as for the C++ programs
-	return Config(interpolation=None)
+	# As INIReader reads it for the C++ programs: "%" is a character like any other, and
+	# a ";" behind a space starts a comment
+	return Config(interpolation=None, inline_comment_prefixes=(";",))
+
+
+def _read(config, text):
+	config.read_string(SECTION_LINE.sub(lambda line: line[0].lower(), text))
+
+
+def _file_text(path):
+	"""Empty if the file can not be read"""
+	try:
+		with open(path) as file:
+			return file.read()
+	except OSError:
+		return ""
 
 
 def _default(section, option):
@@ -95,9 +112,15 @@ def read_config(path=None, text=None):
 	# before the option do not change. New configs have it
 	config.remove_option("video", "device_fps")
 	if text is None:
-		config.read(paths_factory.config_file_path() if path is None else path)
-	else:
-		config.read_string(text)
+		text = _file_text(paths_factory.config_file_path() if path is None else path)
+	_read(config, text)
+	return config
+
+
+def read_own_config(path):
+	"""A Config with only what the file says, empty if it can not be read"""
+	config = _new_parser()
+	_read(config, _file_text(path))
 	return config
 
 

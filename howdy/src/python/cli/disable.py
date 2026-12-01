@@ -5,10 +5,10 @@ import os
 import sys
 import builtins
 import fileinput
-import configparser
 
 from ..i18n import S
 from .. import paths_factory
+from ..config_file import read_own_config
 
 # Check if we have rootish rights
 # This is this far down the file so running the command for help is always possible
@@ -21,8 +21,7 @@ if os.geteuid() != 0:
 config_path = paths_factory.config_file_path()
 
 # Read config from disk
-config = configparser.ConfigParser()
-config.read(config_path)
+config = read_own_config(config_path)
 
 # Check if enough arguments have been passed
 if not builtins.howdy_args.arguments:
