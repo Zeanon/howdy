@@ -1959,6 +1959,11 @@ check(
 	sys.modules["ffmpeg"].output_options.get("vf"),
 	"scale=2:2",
 )
+check(
+	"ffmpeg delivers BGR like the other readers",
+	sys.modules["ffmpeg"].output_options.get("pix_fmt"),
+	"bgr24",
+)
 
 
 def filled(width, height):

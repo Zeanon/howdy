@@ -151,7 +151,8 @@ class ffmpeg_reader:
 			.output(
 				"pipe:",
 				format="rawvideo",
-				pix_fmt="rgb24",
+				# BGR, like the other readers deliver it
+				pix_fmt="bgr24",
 				vframes=numframes,
 				# The frames are cut by this size
 				vf=f"scale={int(self.width)}:{int(self.height)}",
