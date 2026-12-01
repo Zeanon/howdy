@@ -715,12 +715,15 @@ Status Authenticator::run(const std::string& username, const Args& args, const R
 			}
 		}
 
+		// It has a value here, clang-tidy 18 does not see it
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
 		const double best = best_match(*face_encoding);
 		// OpenVINO matches are a similarity, the lowest certainty is a distance
 		lowest_certainty = std::min(lowest_certainty, use_openvino_ ? 1 - best : best);
 		const bool accept = use_openvino_ ? certainty_ < best && best < 1 : 0 < best && best < certainty_;
 
 		if (similarity_detector_) {
+			// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
 			const auto [similarity, stale] = (*similarity_detector_)(*face_encoding, identical_threshold_);
 			if (stale || similarity < sudden_change_threshold_) {
 				continue;
