@@ -358,7 +358,6 @@ class HowdyAuthenticator:
 			"face_authentication", "show_auth_popup"
 		)
 		self.dark_threshold = self.config.getfloat("video", "dark_threshold")
-		self.gtk_stdout = self.config.getboolean("debug", "gtk_stdout")
 		self.rotate = self.config.getint("video", "rotate")
 		self.openvino_device = (
 			get_non_empty(self.config, "video", "openvino_device").upper().strip('"')
