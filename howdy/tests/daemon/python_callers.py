@@ -2225,6 +2225,40 @@ for name, content, want in (
 ):
 	check(name, disable(content), want)
 
+
+print("--- the user a window acts for")
+from howdy import caller as caller_module  # noqa: E402
+
+own = pwd.getpwuid(os.getuid()).pw_name
+nobody = str(pwd.getpwnam("nobody").pw_uid)
+
+
+def window_user(euid, environment):
+	originals = os.geteuid, dict(os.environ)
+	os.geteuid = lambda: euid
+	os.environ.clear()
+	os.environ.update(environment)
+	try:
+		return caller_module.session_user()
+	finally:
+		os.geteuid = originals[0]
+		os.environ.clear()
+		os.environ.update(originals[1])
+
+
+check(
+	"as root: who asked for it",
+	[
+		window_user(0, {"SUDO_USER": "alice", "PKEXEC_UID": nobody}),
+		window_user(0, {"DOAS_USER": "bob"}),
+		window_user(0, {"PKEXEC_UID": nobody}),
+		window_user(0, {"PKEXEC_UID": "x"}),
+		window_user(0, {}),
+	],
+	["alice", "bob", "nobody", own, own],
+)
+check("not root: the own one", window_user(1000, {"SUDO_USER": "alice"}), own)
+
 print("--- the howdy program of the Python cli")
 # A signal for it has to reach Python: the setup wizard ends `howdy add` with one
 with open(os.path.join(SOURCE_DIR, "..", "..", "assets", "bin", "howdy.in")) as handle:

@@ -13,6 +13,7 @@ from . import paths_factory
 
 from howdy.cli import list  # type: ignore
 from howdy.cli.auth import check_authorization  # type: ignore
+from howdy.caller import session_user  # type: ignore
 from collections import namedtuple
 from dbus_next import BusType  # type: ignore
 from dbus_next.aio import MessageBus  # type: ignore
@@ -156,7 +157,7 @@ class MainWindow(gtk.Window):
 			"switch-page", lambda *_: self.model_popover.hide()
 		)
 
-		self.active_user = pwd.getpwuid(os.getuid()).pw_name
+		self.active_user = session_user()
 
 		self.window.show_all()
 
@@ -234,7 +235,7 @@ async def has_models():
 		y=True,
 		gui=True,
 		plain=True,
-		user=pwd.getpwuid(os.getuid()).pw_name,
+		user=session_user(),
 		arguments=[],
 	)
 	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()

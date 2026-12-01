@@ -1,4 +1,5 @@
 import os
+import pwd
 
 from dbus_next import Message, MessageType
 
@@ -42,3 +43,19 @@ def may_access(caller_uid, owner_uid, trust_own_user=False):
 	"""Whether the caller may act on something of the owner: privileged callers
 	on everything, everybody else only on their own"""
 	return is_privileged(caller_uid, trust_own_user) or caller_uid == owner_uid
+
+
+def session_user():
+	"""The user a window acts for, as the cli finds it: the one that asked for root with
+	sudo, doas or pkexec, else the one it runs as"""
+	if os.geteuid() == 0:
+		for variable in ("SUDO_USER", "DOAS_USER"):
+			if os.environ.get(variable):
+				return os.environ[variable]
+		uid = os.environ.get("PKEXEC_UID")
+		if uid:
+			try:
+				return pwd.getpwuid(int(uid)).pw_name
+			except (ValueError, KeyError):
+				pass
+	return pwd.getpwuid(os.getuid()).pw_name

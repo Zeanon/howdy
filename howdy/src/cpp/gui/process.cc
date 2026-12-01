@@ -227,10 +227,12 @@ std::string self_program() {
 }
 
 std::string session_user() {
-	// The cli refuses to work for root, use the user that asked for root
+	// The cli refuses to work for root, use the user that asked for root, as the cli finds it
 	if (geteuid() == 0) {
-		if (const char* sudo_user = std::getenv("SUDO_USER"); sudo_user != nullptr && *sudo_user != '\0') {
-			return sudo_user;
+		for (const char* variable : {"SUDO_USER", "DOAS_USER"}) {
+			if (const char* name = std::getenv(variable); name != nullptr && *name != '\0') {
+				return name;
+			}
 		}
 		if (const char* pkexec_uid = std::getenv("PKEXEC_UID"); pkexec_uid != nullptr && *pkexec_uid != '\0') {
 			const passwd* entry = getpwuid(static_cast<uid_t>(std::strtoul(pkexec_uid, nullptr, 10)));
