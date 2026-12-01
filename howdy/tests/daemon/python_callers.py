@@ -2370,7 +2370,8 @@ else:
 		(is_encrypted_model_file(sealed), is_encrypted_model_file(PLAIN)),
 		(True, False),
 	)
-	check("no plain text in the file", b"id" in sealed, False)
+	# Long enough that the random bytes of the nonce and the ciphertext do not hit it
+	check("no plain text in the file", b'"id":0' in sealed, False)
 	check("it is decrypted again", decrypt_model_file(KEY, "alice", sealed), PLAIN)
 	check(
 		"the nonce is new each time",
