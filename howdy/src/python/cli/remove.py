@@ -106,7 +106,10 @@ async def _run(expected_label=None, expected_time=None):
 							enc["label"], user
 						)
 					)
-					ans = input(S("Do you want to continue [y/N]: "))
+					try:
+						ans = input(S("Do you want to continue [y/N]: "))
+					except EOFError:
+						ans = ""
 
 					# Abort if the answer isn't yes
 					if ans.lower() != "y":

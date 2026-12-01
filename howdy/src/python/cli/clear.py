@@ -65,7 +65,10 @@ async def _run():
 
 		if not builtins.howdy_args.y:
 			print(S("This will clear all models for ") + user)
-			ans = input(S("Do you want to continue [y/N]: "))
+			try:
+				ans = input(S("Do you want to continue [y/N]: "))
+			except EOFError:
+				ans = ""
 
 			if ans.lower() != "y":
 				print(S('\nInterpreting as a "NO", aborting'))

@@ -1918,7 +1918,7 @@ print("--- howdy add and clear reach the management daemon")
 import builtins  # noqa: E402
 
 from howdy import openvino_face  # noqa: E402
-from howdy.cli import add, clear  # noqa: E402
+from howdy.cli import add, clear, remove  # noqa: E402
 
 add_config = os.path.join(WORK_DIR, "add.ini")
 with open(add_config, "w") as handle:
@@ -2031,6 +2031,33 @@ for name, capture, want in (
 	for owner, attribute, value in originals:
 		setattr(owner, attribute, value)
 	check(f"howdy add, {name}: exit status and release", (code, released), want)
+
+
+def closed_input(prompt=""):
+	raise EOFError
+
+
+async def one_model(bus):
+	return [{"id": 0, "label": "laptop", "time": 1}]
+
+
+builtins.howdy_args = types.SimpleNamespace(
+	user="someone", gui=False, plain=True, y=False, arguments=["0"]
+)
+for name, command, module in (("clear", clear, clear), ("remove", remove, remove)):
+	for owner, attribute, value in (
+		(module, "MessageBus", ManagementBus),
+		(module, "check_authorization", authorized),
+		(builtins, "input", closed_input),
+		*(((module, "list_models", one_model),) if name == "remove" else ()),
+	):
+		originals.append((owner, attribute, getattr(owner, attribute)))
+		setattr(owner, attribute, value)
+	cleared.clear()
+	code = exit_code(command.run)
+	for owner, attribute, value in reversed(originals):
+		setattr(owner, attribute, value)
+	check(f"howdy {name} with a closed input: a no", (code, cleared), (1, []))
 
 print("--- howdy disable says only what it has done")
 import runpy  # noqa: E402
