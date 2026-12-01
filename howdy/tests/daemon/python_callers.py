@@ -2265,6 +2265,37 @@ check(
 )
 
 
+def elevation(environment):
+	"""The env arguments `howdy config` elevates with"""
+
+	class Started(Exception):
+		pass
+
+	def execlp(program, *args):
+		raise Started(args[args.index("env") + 1 : args.index("sudo")])
+
+	builtins.howdy_args = types.SimpleNamespace(arguments=[])
+	originals = os.getuid, os.execlp, dict(os.environ)
+	os.getuid, os.execlp = lambda: 1000, execlp
+	os.environ.clear()
+	os.environ.update(environment)
+	try:
+		runpy.run_module("howdy.cli.config")
+	except Started as started:
+		return list(started.args[0])
+	finally:
+		os.getuid, os.execlp = originals[:2]
+		os.environ.clear()
+		os.environ.update(originals[2])
+
+
+check("config: without a graphical session", elevation({}), [])
+check(
+	"config: only what is set is passed on",
+	elevation({"DISPLAY": ":0"}),
+	["DISPLAY=:0"],
+)
+
 print("--- the user a window acts for")
 from howdy import caller as caller_module  # noqa: E402
 

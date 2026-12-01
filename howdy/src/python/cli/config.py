@@ -93,11 +93,12 @@ if builtins.howdy_args.arguments:
 	edit_with(builtins.howdy_args.arguments[0])
 
 # Make sure we run as sudo
+# Only what is set, without a graphical session none of them are
 elevate(
 	env=[
-		f"DISPLAY={os.environ.get('DISPLAY')}",
-		f"XAUTHORITY={os.environ.get('XAUTHORITY')}",
-		f"DBUS_SESSION_BUS_ADDRESS={os.environ.get('DBUS_SESSION_BUS_ADDRESS')}",
+		f"{name}={os.environ[name]}"
+		for name in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS")
+		if name in os.environ
 	]
 )
 
