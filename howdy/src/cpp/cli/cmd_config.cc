@@ -20,6 +20,7 @@
 
 #include "cli.hh"
 #include "config.hh"
+#include "layered_ini.hh"
 #include "paths.hh"
 #include "util.hh"
 
@@ -455,12 +456,17 @@ int run_set(const Options& options, const std::vector<std::string>& original_arg
 	}
 
 	// From the last one on, so that removing lines does not move the ones that are still to do
+	const bool list = howdy::is_list_option(sections.front(), lower(option));
 	for (const auto& [i, current] : std::views::reverse(found)) {
 		lines[i] = lower(option);
 		lines[i] += " = ";
 		lines[i] += value;
 		lines[i] += "\n";
 		remove_continuation(lines, i);
+		// A list takes all of its lines, the new value is only to be there once
+		if (list && i != found.front().first) {
+			lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i));
+		}
 	}
 	save_config(lines);
 

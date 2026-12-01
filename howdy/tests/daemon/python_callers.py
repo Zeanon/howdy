@@ -2226,6 +2226,40 @@ for name, content, want in (
 	check(name, disable(content), want)
 
 
+def set_option(content, name, value):
+	"""The config after `howdy set`"""
+	with open(disable_config, "w") as handle:
+		handle.write(content)
+	builtins.howdy_args = types.SimpleNamespace(arguments=[name, value])
+	originals = os.geteuid, paths_factory.config_file_path
+	os.geteuid = lambda: 0
+	paths_factory.config_file_path = lambda: disable_config
+	try:
+		with contextlib.redirect_stdout(io.StringIO()):
+			runpy.run_module("howdy.cli.set")
+	finally:
+		os.geteuid, paths_factory.config_file_path = originals
+	with open(disable_config) as handle:
+		return handle.read()
+
+
+check(
+	"set: a list on several lines is there once afterwards",
+	set_option(
+		"[rubberstamps]\nstamp_rules = nod 5s failsafe\nenabled = true\n"
+		"stamp_rules =\n\tnod 6s failsafe\n",
+		"stamp_rules",
+		"hotkey 5s failsafe",
+	),
+	"[rubberstamps]\nstamp_rules = hotkey 5s failsafe\nenabled = true\n",
+)
+check(
+	"set: every line of another option gets the value",
+	set_option("[core]\nquiet = true\nquiet = true\n", "quiet", "false"),
+	"[core]\nquiet = false\nquiet = false\n",
+)
+
+
 print("--- the user a window acts for")
 from howdy import caller as caller_module  # noqa: E402
 

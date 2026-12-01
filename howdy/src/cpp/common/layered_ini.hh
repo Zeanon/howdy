@@ -12,6 +12,12 @@
 
 namespace howdy {
 
+// Whether the option is a list: it can go on over several lines and takes all of them. Both names
+// in lower case
+inline bool is_list_option(const std::string& section, const std::string& key) {
+	return (section == "core" && (key == "whitelist" || key == "blacklist")) || (section == "rubberstamps" && key == "stamp_rules");
+}
+
 // A config file over the default one, assets/config/config.ini, which is built in: what the file does
 // not say is taken from there, and so is a number or a switch that can not be read. Used by the
 // programs and by the PAM module.
@@ -75,8 +81,7 @@ class LayeredIni {
 	// which can go on over several lines and take all of them
 	[[nodiscard]] std::string own_value(const std::string& section, const std::string& key, const std::string& otherwise) const {
 		std::string value = own_.Get(section, key, otherwise);
-		const bool list = (section == "core" && (key == "whitelist" || key == "blacklist")) || (section == "rubberstamps" && key == "stamp_rules");
-		if (const auto last = value.rfind('\n'); !list && last != std::string::npos) {
+		if (const auto last = value.rfind('\n'); !is_list_option(section, key) && last != std::string::npos) {
 			value.erase(0, last + 1);
 		}
 		return value;

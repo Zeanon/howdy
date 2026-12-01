@@ -8,7 +8,7 @@ import fileinput
 
 from ..i18n import S
 from .. import paths_factory
-from ..config_file import option_lines
+from ..config_file import LISTS, option_lines
 
 # Check if we have rootish rights
 # This is this far down the file so running the command for help is always possible
@@ -80,6 +80,9 @@ def continuation_lines(numbers):
 # Go through the file again and update the lines
 numbers = {number for number, _ in found}
 removed = set(continuation_lines(numbers))
+# A list takes all of its lines, the new value is only to be there once
+if (sections[0], option.lower()) in LISTS:
+	removed |= numbers - {min(numbers)}
 for number, line in enumerate(fileinput.input([config_path], inplace=1)):
 	if number in removed:
 		continue

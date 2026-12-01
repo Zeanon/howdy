@@ -403,6 +403,13 @@ printf '[rubberstamps]\nstamp_rules =\n\tnod 5s failsafe\n\n# a comment\n\tnod 6
 run as_root "$HOWDY" set stamp_rules "hotkey 10s faildeadly"
 expect "set replaces all lines of a value" "$(tr '\n' '|' < "$T/etc/config.ini")" \
 	"[rubberstamps]|stamp_rules = hotkey 10s faildeadly||# a comment||[debug]|end_report = false|"
+printf '[rubberstamps]\nstamp_rules = nod 5s failsafe\nenabled = true\nstamp_rules =\n\tnod 6s failsafe\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" set stamp_rules "hotkey 10s faildeadly"
+expect "set, a list on several lines is there once afterwards" "$(tr '\n' '|' < "$T/etc/config.ini")" \
+	"[rubberstamps]|stamp_rules = hotkey 10s faildeadly|enabled = true|"
+printf '[core]\nquiet = true\nquiet = true\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" set quiet false
+expect "set, every line of another option gets the value" "$(tr '\n' '|' < "$T/etc/config.ini")" "[core]|quiet = false|quiet = false|"
 cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"
 
