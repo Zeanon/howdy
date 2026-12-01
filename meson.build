@@ -48,7 +48,7 @@ confdir = get_option('config_dir') != '' ? get_option('config_dir') : join_paths
 # The face models are data that the daemon writes, so they are kept below /var/lib, not in the configuration,
 # which is often versioned or backed up
 usermodelsdir = get_option('user_models_dir') != '' ? get_option('user_models_dir') : '/var/lib/howdy/models'
-# Opt in: the key of the face model encryption, a systemd credential sealed to the TPM
+# The key of the face model encryption, a systemd credential sealed to the TPM. Empty: no encryption
 modelskeyfile = get_option('models_key_file')
 logpath = get_option('log_path')
 installdir = get_option('install_dir') != '' ? get_option('install_dir') : join_paths(get_option('prefix'), get_option('libdir'), 'Howdy')

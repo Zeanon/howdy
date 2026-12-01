@@ -261,16 +261,16 @@ An older installation may have put `pam_howdy.so` somewhere else, for example in
 
 ### Encrypting the face models
 
-The face models are stored as plain JSON, readable only by root. If you have a TPM 2.0 you can encrypt them (AES-256-GCM). The key is a systemd credential that is sealed to the TPM, so it never lies on the disk in the clear.
+The face models are only readable by root. They are also encrypted (AES-256-GCM), which needs a TPM 2.0. Without one, build with `-Dmodels_key_file=` (empty), the models are plain JSON then. The key is a systemd credential that is sealed to the TPM, so it never lies on the disk in the clear.
 
 **What this protects against, and what not.** The key is sealed to the TPM of this computer, **without PCRs**, so it is not tied to a boot state. The encrypted files are therefore useless when they are copied to *another* computer, or if only the disk is taken out. They are **not** protected against someone who has the computer itself: whoever boots it from a USB stick and is root there can read the credential from the disk and ask the TPM to unseal it, because nothing in the TPM checks what was booted. Also not against root on the running system, or an attacker who can change the boot chain. Against theft of the whole computer, encrypt the disk with LUKS and bind it to the TPM (`systemd-cryptenroll`), then the models are protected with everything else on it.
 
 ```bash
-meson setup build -Dmodels_key_file=/var/lib/howdy/models-key.cred
 sudo systemd-creds has-tpm2   # must report "yes"
+meson setup build -Dmodels_key_file=   # only without a TPM, or to keep the models unencrypted
 ```
 
-`install.sh` creates the sealed key if it does not exist yet, and both services get it with `LoadCredentialEncrypted=`. Without the option nothing changes.
+`install.sh` creates the sealed key if it does not exist yet, and both services get it with `LoadCredentialEncrypted=`. With an empty `models_key_file` there is no key.
 
 - **Migration:** as long as there is no key, plain files are read. With a key only encrypted files count, a plain one is refused until it is encrypted. `./install.sh` encrypts all plain model files at the end, when `models_key_file` is set. `./install.sh --encrypt-models` does only that, without installing. A file it can not read as models is reported and left alone (the installation goes on), one that is already encrypted is only checked, and it can be run again at any time. It works with the C++ and with the Python management daemon. Plain files that were deleted earlier can not be wiped from an SSD reliably.
 - **Authenticated:** the file format (`HWDM`, version, nonce, ciphertext, tag) authenticates the user and file name, so a file of one user can not be passed off as the file of another and nobody can add encodings without the key. A plain file is not accepted instead.
@@ -318,7 +318,7 @@ Options are passed to `meson setup` (or `meson configure build`), for example `m
 | `pam_unix_path` | found automatically | Full path of `pam_unix.so`, which `pam_howdy.so` uses for the password. Empty: searched in the usual directories of the distributions |
 | `config_dir` | `<prefix>/etc/howdy` | Configuration directory |
 | `user_models_dir` | `/var/lib/howdy/models` | Where the face models are stored. They are data of the daemon and not configuration (`/etc` is often versioned or backed up), so they are not below `config_dir`. Only for root (mode `0700`), below `/var/lib` systemd creates the directory. Models of an older installation have to be moved here once |
-| `models_key_file` | empty | Encrypts the face models. The path of a [systemd credential](https://systemd.io/CREDENTIALS/) with the key, e.g. `/var/lib/howdy/models-key.cred`, which is sealed to the TPM. Empty: the models stay plain JSON. See [Encrypting the face models](#encrypting-the-face-models) |
+| `models_key_file` | `/var/lib/howdy/models-key.cred` | Encrypts the face models. The path of a [systemd credential](https://systemd.io/CREDENTIALS/) with the key, e.g. `/var/lib/howdy/models-key.cred`, which is sealed to the TPM. Empty: the models stay plain JSON. See [Encrypting the face models](#encrypting-the-face-models) |
 | `dlib_data_dir` | `<prefix>/share/howdy/dlib-models` | dlib model directory |
 | `openvino_data_dir` | `<prefix>/share/howdy/openvino-models` | OpenVINO model directory |
 | `openvino_cache_dir` | `/var/cache/howdy/openvino` | Cache for the compiled OpenVINO model blobs |
