@@ -27,7 +27,7 @@ namespace {
 constexpr auto CLEANUP_AFTER = std::chrono::seconds(30);
 constexpr std::uint64_t CLEANUP_INTERVAL_USEC = 5ULL * 1000000ULL;
 constexpr auto INITIAL_KEEPALIVE = std::chrono::seconds(2);
-constexpr auto KEEPALIVE_EXTENSION = std::chrono::seconds(1);
+constexpr auto KEEPALIVE_EXTENSION = std::chrono::milliseconds(500);
 // How long the popup may go without a signal before its text is sent again, it hides
 // itself after a second
 constexpr auto POPUP_KEEPALIVE = std::chrono::milliseconds(400);

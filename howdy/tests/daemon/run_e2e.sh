@@ -295,7 +295,7 @@ if unshare --user --map-user=12345 true 2> /dev/null; then
 	while [ $((SECONDS - started)) -lt 75 ]; do
 		result=$(call GetResult s "$id") || true
 		[ "$result" = 's "RUNNING"' ] || break
-		sleep 0.3
+		sleep 0.1
 	done
 	expect "no timeout of a caller without privileges ends all the same" "$result" 's "TIMEOUT"'
 	expect "after a minute" "$([ $((SECONDS - started)) -ge 55 ] && [ $((SECONDS - started)) -le 70 ] && echo yes || echo "$((SECONDS - started)) s")" yes
@@ -341,7 +341,7 @@ for face in 0 2; do
 	"$HOWDY_PYTHON" -I "$TEST_DIR/mkmodel.py" "$T/hog.json" 2008_002079.jpg "$face" "$MODEL"
 	chmod 600 "$MODEL"
 	start_daemon "${NOLIVE[@]}" "video.device_path=$T/crowd.mp4" video.max_height=2000 \
-		face_authentication.similarity_detection=true face_authentication.confirmations=2
+		face_authentication.similarity_detection=true face_authentication.confirmations=2 face_authentication.timeout=10
 	E "face $face of several, with the similarity check" SUCCESS
 done
 cp "$T/genuine.dat" "$MODEL"

@@ -319,7 +319,9 @@ inline FaceAuthenticator::Result FaceAuthenticator::map_status(const char* statu
 		return Result::NoEnrolledFace;
 	}
 
-	if (str_equal(status, "TIMEOUT")) {
+	// The daemon did not hear from us for a while (the computer stalls after a wakeup, say) and has ended
+	// the scan: a failed attempt like a timeout, the next one is started
+	if (str_equal(status, "TIMEOUT") || str_equal(status, "KEEPALIVE_TIMEOUT")) {
 		return Result::Timeout;
 	}
 

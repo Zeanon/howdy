@@ -1308,7 +1308,7 @@ class AuthenticationInterface(ServiceInterface):
 					"Unknown authentication request",
 				)
 
-			request["timeout"].time = time.monotonic() + 1
+			request["timeout"].time = time.monotonic() + 0.5
 			# syslog.syslog(
 			# 	syslog.LOG_INFO,
 			# 	f"GetResult - request_id: {request_id}, object_id: {id(request)}",

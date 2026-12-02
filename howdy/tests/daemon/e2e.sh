@@ -24,7 +24,8 @@ else
 	while :; do
 		res=$(call GetResult s "$id" | cut -d'"' -f2)
 		[ "$res" != RUNNING ] && break
-		sleep 0.3
+		# Well within the keepalive of the daemon, 0.5 seconds
+		sleep 0.2
 	done
 	# EPOCHREALTIME has a decimal comma in some locales, count microseconds
 	elapsed=$(( ${EPOCHREALTIME/[.,]/} - start ))
