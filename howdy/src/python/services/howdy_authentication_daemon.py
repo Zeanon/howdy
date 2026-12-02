@@ -28,6 +28,9 @@ async def main():
 
 	# The authentication methods need to know who calls
 	bus.add_message_handler(remember_sender)
+	# And when a caller goes away
+	bus.add_message_handler(auth_service.on_message)
+	await auth_service.watch_disconnects()
 
 	bus.export(POPUP_PATH, ui_service)
 	bus.export(AUTHENTICATION_PATH, auth_service)

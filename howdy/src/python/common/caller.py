@@ -33,6 +33,23 @@ async def query_caller_uid(bus, sender):
 	return reply.body[0]
 
 
+async def query_caller_pid(bus, sender):
+	"""The process ID of the sender of a message, as the bus knows it"""
+	reply = await bus.call(
+		Message(
+			destination="org.freedesktop.DBus",
+			path="/org/freedesktop/DBus",
+			interface="org.freedesktop.DBus",
+			member="GetConnectionUnixProcessID",
+			signature="s",
+			body=[sender],
+		)
+	)
+	if reply.message_type == MessageType.ERROR:
+		raise CallerError(f"Could not identify the caller: {reply.body[0]}")
+	return reply.body[0]
+
+
 def is_privileged(uid, trust_own_user=False):
 	"""Root may do everything. With trust_own_user the user the daemon runs as
 	counts like root, for the daemons that do not run as root."""

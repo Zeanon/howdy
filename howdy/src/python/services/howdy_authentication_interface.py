@@ -6,6 +6,7 @@ import sys
 import json
 import time
 import uuid
+import select
 import syslog
 import threading
 import traceback
@@ -20,14 +21,20 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
-from dbus_next import DBusError, MessageType
+from dbus_next import DBusError, Message, MessageType
 from dbus_next.service import ServiceInterface, method
 
 from .i18n import S
 from .config_file import read_config, get_non_empty
 from . import paths_factory
 from . import snapshot
-from .caller import CallerError, is_privileged, may_access, query_caller_uid
+from .caller import (
+	CallerError,
+	is_privileged,
+	may_access,
+	query_caller_pid,
+	query_caller_uid,
+)
 from .file_util import read_model_file
 from .enroll_capture import flatten_models
 from .rotation import applied_rotation, rotate_frame
@@ -496,7 +503,7 @@ class HowdyAuthenticator:
 
 		# Only one instance can use the camera at the same time.
 		with self._camera_lock:
-			if cancel_event.is_set():
+			if cancel_event.is_set() or timeout.process_ended():
 				return HowdyStatus.Cancelled
 			# Whatever changed the config, howdy set or an editor, it counts from now on
 			if not self._load_if_needed(config_changed):
@@ -711,6 +718,12 @@ class HowdyAuthenticator:
 		# Start the read loop
 		start_time = time.monotonic()
 		while timeout.time > time.monotonic():
+			if timeout.process_ended():
+				syslog.syslog(
+					syslog.LOG_INFO,
+					"Process gone: the program that has asked for the authentication has ended, the scan is cancelled",
+				)
+				return HowdyStatus.Cancelled
 			if cancel_event.is_set():
 				return HowdyStatus.Cancelled
 
@@ -965,10 +978,13 @@ class HowdyAuthenticator:
 							cancel_event,
 							keep_alive=self._keep_popup_alive,
 							# The client has gone, nobody waits for the result
-							abandoned=lambda: timeout.time <= time.monotonic(),
+							abandoned=lambda: (
+								timeout.time <= time.monotonic()
+								or timeout.process_ended()
+							),
 						)
 					except rubberstamps.StampCancelled:
-						if cancel_event.is_set():
+						if cancel_event.is_set() or timeout.process_ended():
 							return HowdyStatus.Cancelled
 						return HowdyStatus.KeepAliveTimeout
 
@@ -985,6 +1001,25 @@ class Timeout:
 		self.time = timeout
 		# The caller has no privileges, the timeout it asks for is limited
 		self.limit = limit
+		# A pidfd of the program that has asked, if the request is followed ("track-client")
+		self.pidfd = None
+		# Its connection to the bus is gone (only for the log, the request is cancelled then)
+		self.connection_lost = False
+
+	def process_ended(self):
+		"""The program that has asked has ended. Also when its connection to the bus is
+		still open, a process it has forked can hold it"""
+		if self.pidfd is None:
+			return False
+		# poll(), select() only takes descriptors below 1024
+		poller = select.poll()
+		poller.register(self.pidfd, select.POLLIN)
+		return bool(poller.poll(0))
+
+	def close(self):
+		if self.pidfd is not None:
+			os.close(self.pidfd)
+			self.pidfd = None
 
 
 # The sender of the method call that is handled. dbus-next does not tell the
@@ -1032,6 +1067,11 @@ class AuthenticationInterface(ServiceInterface):
 				"org.howdy.Authentication.InvalidUser",
 				"Unknown user",
 			)
+
+		sender = current_sender.get()
+		# Asked for by the PAM module: it keeps its connection while it waits for the result
+		track_client = "track-client" in args
+		args = [arg for arg in args if arg != "track-client"]
 
 		caller_uid = await self.caller_uid()
 		trusted = is_privileged(caller_uid, True)
@@ -1111,6 +1151,9 @@ class AuthenticationInterface(ServiceInterface):
 			self.busy_callers.clear()
 			self.active_request = request_id
 
+		if track_client:
+			await self.follow_client(request_id, sender, timeout)
+
 		def run_authentication():
 			try:
 				result = self.authenticator.authenticate(
@@ -1120,6 +1163,16 @@ class AuthenticationInterface(ServiceInterface):
 				syslog.syslog(syslog.LOG_ERR, "Authentication worker failed")
 				syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
 				result = HowdyStatus.Error
+
+			# How it ended, and what has become of the client
+			syslog.syslog(
+				syslog.LOG_INFO,
+				f"Authentication {request_id[:8]} ended: {result}"
+				+ (", cancelled" if cancel_event.is_set() else "")
+				+ (", bus gone" if timeout.connection_lost else "")
+				+ (", process gone" if timeout.process_ended() else ""),
+			)
+			timeout.close()
 
 			with self.lock:
 				request = self.requests.get(request_id)
@@ -1152,6 +1205,78 @@ class AuthenticationInterface(ServiceInterface):
 
 		self.executor.submit(run_authentication)
 		return request_id
+
+	async def _bus_daemon(self, member, signature, body):
+		return await self.bus.call(
+			Message(
+				destination="org.freedesktop.DBus",
+				path="/org/freedesktop/DBus",
+				interface="org.freedesktop.DBus",
+				member=member,
+				signature=signature,
+				body=body,
+			)
+		)
+
+	async def watch_disconnects(self):
+		"""Have the bus tell about every connection that goes away, see on_message()"""
+		await self._bus_daemon(
+			"AddMatch",
+			"s",
+			[
+				"type='signal',sender='org.freedesktop.DBus',"
+				"interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''"
+			],
+		)
+
+	def on_message(self, msg):
+		"""A message handler of the bus, for the connections that go away"""
+		if (
+			msg.message_type == MessageType.SIGNAL
+			and msg.member == "NameOwnerChanged"
+			and msg.sender == "org.freedesktop.DBus"
+			and msg.body[2] == ""
+		):
+			self.connection_gone(msg.body[0])
+		return None
+
+	async def follow_client(self, request_id, sender, timeout):
+		"""Cancel the request when the connection or the process of the client is gone"""
+		with self.lock:
+			request = self.requests.get(request_id)
+			if request is None:
+				return
+			request["sender"] = sender
+		# Nothing here may end the method: the authentication that is about to start would
+		# never run. Without it the keepalive ends the request, as it did before
+		try:
+			# It may be gone already, before the signal could be seen. Asked first, the
+			# bus knows no process ID of one who has left
+			reply = await self._bus_daemon("NameHasOwner", "s", [sender])
+			if reply.message_type != MessageType.ERROR and not reply.body[0]:
+				self.connection_gone(sender)
+				return
+			timeout.pidfd = os.pidfd_open(await query_caller_pid(self.bus, sender))
+		except Exception as exc:
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				f"Authentication {request_id[:8]}: the client can not be followed: {exc}",
+			)
+
+	def connection_gone(self, sender):
+		with self.lock:
+			for request_id, request in self.requests.items():
+				if request.get("sender") != sender:
+					continue
+				request["timeout"].connection_lost = True
+				if request["status"] != HowdyStatus.Running:
+					continue
+				syslog.syslog(
+					syslog.LOG_INFO,
+					f"Authentication {request_id[:8]}: bus gone, the connection of the client is closed, the running scan is cancelled",
+				)
+				request["status"] = HowdyStatus.Cancelling
+				request["cancel"].set()
 
 	def _clear_later(self, request_id):
 		"""Forget a finished request after a while"""

@@ -126,6 +126,58 @@ expect "clear" "$(call ClearAuthentication s "$id")" "b true"
 expect "result after clear" "$(call GetResult s "$id")" "Call failed: Unknown authentication request"
 expect "clear unknown" "$(call ClearAuthentication s nope)" "b false"
 
+echo "--- the client that has started a request is gone"
+# A client that asks for it (track-client, as the PAM module does) is followed: when its connection is gone,
+# the running scan is cancelled. Without the argument the keepalive is all there is, as with busctl, which
+# has a connection of its own for each call
+wait_for_result() {
+	local result=""
+	for _ in $(seq 100); do
+		result=$(call GetResult s "$1") || true
+		[ "$result" = 's "CANCELLING"' ] || break
+		sleep 0.1
+	done
+	echo "$result"
+}
+"$HOWDY_PYTHON" -I "$TEST_DIR/track_client.py" "$USER_NAME" 2 timeout=0 track-client > "$T/tracked.id" &
+TRACKED=$!
+for _ in $(seq 100); do [ -s "$T/tracked.id" ] && break; sleep 0.1; done
+id=$(tr -d '\n' < "$T/tracked.id")
+# Polled all the time, the keepalive must not be what ends it
+poll_while_running() {
+	local result=""
+	for _ in $(seq 60); do
+		result=$(call GetResult s "$1") || true
+		[ "$result" = 's "RUNNING"' ] || [ "$result" = 's "CANCELLING"' ] || break
+		sleep 0.1
+	done
+	echo "$result"
+}
+sleep 0.2
+expect "a request of a client that is there" "$(call GetResult s "$id")" 's "RUNNING"'
+started=${EPOCHREALTIME/[.,]/}
+expect "the client is gone: the scan is cancelled" "$(poll_while_running "$id")" 's "CANCELLED"'
+wait "$TRACKED"
+# The daemon goes on answering (a handler of sd-bus that is queued again would hold its event loop)
+expect "and the daemon answers at once" "$([ $(((${EPOCHREALTIME/[.,]/} - started) / 1000)) -lt 4000 ] && echo yes || echo no)" yes
+expect "and goes on to answer" "$(timeout 3 busctl --address="$ADDR" call org.boltgolt.howdy.authentication /org/boltgolt/howdy/Authentication org.boltgolt.howdy.Authentication GetResult s nope 2>&1)" "Call failed: Unknown authentication request"
+# The process is gone, its connection is held by a child: only the process tells. The calls of
+# GetResult keep the keepalive going meanwhile
+LEAVE_CHILD=1 "$HOWDY_PYTHON" -I "$TEST_DIR/track_client.py" "$USER_NAME" 4 timeout=0 track-client > "$T/forked.id"
+id=$(tr -d '\n' < "$T/forked.id")
+result=""
+for _ in $(seq 20); do
+	result=$(call GetResult s "$id") || true
+	[ "$result" != 's "RUNNING"' ] && [ "$result" != 's "CANCELLING"' ] && break
+	sleep 0.1
+done
+expect "the process is gone, the connection is not: the scan is cancelled" "$result" 's "CANCELLED"'
+"$HOWDY_PYTHON" -I "$TEST_DIR/track_client.py" "$USER_NAME" 1 timeout=0 > "$T/untracked.id"
+id=$(tr -d '\n' < "$T/untracked.id")
+expect "without track-client the request goes on" "$(call GetResult s "$id")" 's "RUNNING"'
+call CancelAuthentication s "$id" > /dev/null
+wait_for_result "$id" > /dev/null
+
 echo "--- popup signals"
 cp "$T/genuine.dat" "$MODEL"
 dbus-monitor --address "$ADDR" "type='signal',interface='org.boltgolt.howdy.AuthPopup'" > "$T/monitor.log" 2>&1 &

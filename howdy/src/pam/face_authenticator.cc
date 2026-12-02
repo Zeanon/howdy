@@ -200,6 +200,10 @@ bool FaceAuthenticator::start_authentication(std::chrono::steady_clock::time_poi
 			r = sd_bus_message_append(message, "s", arg);
 		}
 	}
+	// The connection stays open as long as the request is wanted: the daemon ends it when the connection is gone
+	if (r >= 0) {
+		r = sd_bus_message_append(message, "s", "track-client");
+	}
 
 	if (r >= 0) {
 		r = sd_bus_message_close_container(message);

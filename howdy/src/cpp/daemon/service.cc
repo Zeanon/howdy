@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include <sys/eventfd.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -35,6 +36,26 @@ void check(int r, const char* what) {
 	if (r < 0) {
 		throw std::runtime_error(std::string(what) + ": " + std::strerror(-r));
 	}
+}
+
+// The start of an ID is enough to tell the requests in the log apart
+std::string short_id(const std::string& id) {
+	return id.substr(0, 8);
+}
+
+// A pidfd of the program that has sent the message, -1 if there is none to be had
+int client_pidfd_of(sd_bus_message* message) {
+	sd_bus_creds* creds = nullptr;
+	if (sd_bus_query_sender_creds(message, SD_BUS_CREDS_PID, &creds) < 0) {
+		return -1;
+	}
+	pid_t pid = 0;
+	const int r = sd_bus_creds_get_pid(creds, &pid);
+	sd_bus_creds_unref(creds);
+	if (r < 0) {
+		return -1;
+	}
+	return static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
 }
 
 std::string new_request_id() {
@@ -173,7 +194,7 @@ int PopupSignals::on_wakeup(sd_event_source* /*source*/, int fd, std::uint32_t /
 // AuthenticationService
 // -----------------------------------------------------------------------------
 
-AuthenticationService::AuthenticationService(sd_bus* bus, sd_event* event, Authenticator& authenticator) : authenticator_(authenticator) {
+AuthenticationService::AuthenticationService(sd_bus* bus, sd_event* event, Authenticator& authenticator) : authenticator_(authenticator), bus_(bus) {
 	// The methods are restricted by the D-Bus policy, so sd-bus must not
 	// additionally require privileges from the callers (the PAM module runs
 	// with the privileges of e.g. the screen locker).
@@ -202,6 +223,7 @@ AuthenticationService::AuthenticationService(sd_bus* bus, sd_event* event, Authe
 
 AuthenticationService::~AuthenticationService() {
 	shutdown();
+	watches_.clear();
 	sd_event_source_disable_unref(cleanup_timer_);
 	sd_bus_slot_unref(slot_);
 }
@@ -265,6 +287,7 @@ void AuthenticationService::purge_finished() {
 	for (auto it = requests_.begin(); it != requests_.end();) {
 		const auto& finished = it->second->finished;
 		if (finished.has_value() && now - *finished >= CLEANUP_AFTER) {
+			watches_.erase(it->first);
 			it = requests_.erase(it);
 		} else {
 			++it;
@@ -286,7 +309,49 @@ bool AuthenticationService::clear(const std::string& request_id, uid_t caller_ui
 		it->second->control.cancel.store(true);
 	}
 	requests_.erase(it);
+	watches_.erase(request_id);
 	return true;
+}
+
+void AuthenticationService::watch_client(const std::string& request_id, sd_bus_message* message) {
+	auto watch = std::make_unique<Watch>(this, request_id);
+	int r = sd_bus_track_new(bus_, &watch->track, on_connection_gone, watch.get());
+	if (r >= 0) {
+		r = sd_bus_track_add_sender(watch->track, message);
+	}
+	if (r == -ENXIO) {
+		// It has left the bus already
+		connection_gone(request_id);
+		return;
+	}
+	if (r < 0) {
+		// Without it the keepalive ends the request, as it did before
+		log(LOG_WARNING, "Authentication " + short_id(request_id) + ": the client can not be followed: " + std::strerror(-r));
+		return;
+	}
+	watches_[request_id] = std::move(watch);
+}
+
+int AuthenticationService::on_connection_gone(sd_bus_track* /*track*/, void* userdata) {
+	const auto* watch = static_cast<Watch*>(userdata);
+	watch->service->connection_gone(watch->request_id);
+	// Not 0: sd-bus queues a handler that returns 0 again at once, the event loop would do nothing else
+	return 1;
+}
+
+void AuthenticationService::connection_gone(const std::string& request_id) {
+	const std::lock_guard<std::mutex> lock(mutex_);
+	const auto it = requests_.find(request_id);
+	if (it == requests_.end()) {
+		return;
+	}
+	it->second->control.connection_lost.store(true);
+	if (it->second->status != Status::Running) {
+		return;
+	}
+	log(LOG_INFO, "Authentication " + short_id(request_id) + ": bus gone, the connection of the client is closed, the running scan is cancelled");
+	it->second->status = Status::Cancelling;
+	it->second->control.cancel.store(true);
 }
 
 int AuthenticationService::method_start(sd_bus_message* message, void* userdata, sd_bus_error* ret_error) {
@@ -304,8 +369,14 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 		return r;
 	}
 	std::vector<std::string> args;
+	// The PAM module asks for this: it keeps its connection while it waits for the result
+	bool track_client = false;
 	for (char** s = strv; s != nullptr && *s != nullptr; ++s) {
-		args.emplace_back(*s);
+		if (std::string_view(*s) == "track-client") {
+			track_client = true;
+		} else {
+			args.emplace_back(*s);
+		}
 		std::free(*s); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 	}
 	std::free(static_cast<void*>(strv)); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,bugprone-multi-level-implicit-pointer-conversion)
@@ -345,6 +416,16 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 	const Preview preview = self->authenticator_.preview(username);
 	const bool has_model = preview.has_face_model;
 
+	// What the bus is asked about the caller, before the lock: the worker must not wait for the bus to
+	// answer. The request closes the pidfd again, also when it is refused below
+	auto request = std::make_shared<Request>();
+	if (has_model) {
+		if (track_client) {
+			// Looked at by the worker at every frame, besides the connection that the event loop follows
+			request->control.client_pidfd = client_pidfd_of(message);
+		}
+	}
+
 	std::string request_id;
 	{
 		const std::lock_guard<std::mutex> lock(self->mutex_);
@@ -366,7 +447,6 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 
 		request_id = new_request_id();
 		if (!has_model) {
-			auto request = std::make_shared<Request>();
 			request->owner_uid = caller_uid;
 			request->username = username;
 			request->status = Status::NoEnrolledFaces;
@@ -380,7 +460,6 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 			return sd_bus_reply_method_return(message, "s", request_id.c_str());
 		}
 
-		auto request = std::make_shared<Request>();
 		request->owner_uid = caller_uid;
 		request->username = username;
 		request->args = std::move(args);
@@ -394,6 +473,9 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 		self->pending_ = std::move(request);
 	}
 	self->wakeup_.notify_one();
+	if (track_client) {
+		self->watch_client(request_id, message);
+	}
 
 	return sd_bus_reply_method_return(message, "s", request_id.c_str());
 }

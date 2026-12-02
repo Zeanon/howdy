@@ -1,5 +1,8 @@
 #pragma once
 
+#include <poll.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -63,7 +66,24 @@ class PopupSink {
 
 // Per request state shared between the D-Bus handlers and the worker
 struct RequestControl {
+	RequestControl() = default;
+	~RequestControl() {
+		if (client_pidfd >= 0) {
+			close(client_pidfd);
+		}
+	}
+	RequestControl(const RequestControl&) = delete;
+	RequestControl& operator=(const RequestControl&) = delete;
+	RequestControl(RequestControl&&) = delete;
+	RequestControl& operator=(RequestControl&&) = delete;
+
 	std::atomic<bool> cancel{false};
+	// The connection of the client to the bus is gone, set by the event loop (only for the log, the
+	// request is cancelled then)
+	std::atomic<bool> connection_lost{false};
+	// A pidfd of the program that has asked, if the request is followed ("track-client"), else -1.
+	// Set before the worker gets the request
+	int client_pidfd = -1;
 	// The caller has no privileges: the timeout it asks for is limited. Set before the worker gets the request
 	bool limit_timeout = false;
 	// The config file is not the one that was loaded, see Authenticator::preview(). Set before
@@ -75,6 +95,21 @@ struct RequestControl {
 
 	void extend_keepalive(Clock::duration duration) {
 		keepalive_deadline.store((Clock::now() + duration).time_since_epoch().count());
+	}
+
+	// The program that has asked has ended. Also when its connection to the bus is still open, a
+	// process it has forked can hold it
+	[[nodiscard]] bool process_ended() const {
+		if (client_pidfd < 0) {
+			return false;
+		}
+		pollfd watched{client_pidfd, POLLIN, 0};
+		return poll(&watched, 1, 0) > 0;
+	}
+
+	// Nobody wants the result any more
+	[[nodiscard]] bool cancelled() const {
+		return cancel.load() || process_ended();
 	}
 
 	[[nodiscard]] bool keepalive_expired() const {

@@ -358,7 +358,7 @@ Authenticator::Args Authenticator::parse_args(const std::vector<std::string>& ar
 Status Authenticator::authenticate(const std::string& username, const std::vector<std::string>& args, const RequestControl& control) {
 	// Only one instance can use the camera at the same time.
 	const std::lock_guard<std::mutex> lock(camera_lock_);
-	if (control.cancel.load()) {
+	if (control.cancelled()) {
 		return Status::Cancelled;
 	}
 	// Whatever changed the config, howdy set or an editor, it counts from now on
@@ -542,6 +542,10 @@ Status Authenticator::run(const std::string& username, const Args& args, const R
 
 	const auto start_time = Clock::now();
 	while (!control.keepalive_expired()) {
+		if (control.process_ended()) {
+			log(LOG_INFO, "Process gone: the program that has asked for the authentication has ended, the scan is cancelled");
+			return Status::Cancelled;
+		}
 		if (control.cancel.load()) {
 			return Status::Cancelled;
 		}
@@ -789,11 +793,11 @@ Status Authenticator::run(const std::string& username, const Args& args, const R
 						}
 					},
 					// The client has gone, nobody waits for the result any more
-					[&] { return control.keepalive_expired(); },
+					[&] { return control.keepalive_expired() || control.process_ended(); },
 				};
 				switch (run_rubberstamps(stamp_context)) {
 					case StampResult::Denied: return Status::NoMatch;
-					case StampResult::Cancelled: return control.cancel.load() ? Status::Cancelled : Status::KeepAliveTimeout;
+					case StampResult::Cancelled: return control.cancelled() ? Status::Cancelled : Status::KeepAliveTimeout;
 					case StampResult::Passed: break;
 				}
 			}

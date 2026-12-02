@@ -94,17 +94,40 @@ class AuthenticationService {
 		std::optional<Clock::time_point> finished;
 	};
 
+	// Follows the connection that has started a request (only if it asked for that with the argument
+	// "track-client"): the request is cancelled when the connection is gone, the program has ended
+	struct Watch {
+		AuthenticationService* service;
+		std::string request_id;
+		sd_bus_track* track = nullptr;
+
+		Watch(AuthenticationService* owner, std::string id) : service(owner), request_id(std::move(id)) {
+		}
+		~Watch() {
+			sd_bus_track_unref(track);
+		}
+		Watch(const Watch&) = delete;
+		Watch& operator=(const Watch&) = delete;
+		Watch(Watch&&) = delete;
+		Watch& operator=(Watch&&) = delete;
+	};
+
 	static int method_start(sd_bus_message* message, void* userdata, sd_bus_error* ret_error);
 	static int method_get_result(sd_bus_message* message, void* userdata, sd_bus_error* ret_error);
 	static int method_cancel(sd_bus_message* message, void* userdata, sd_bus_error* ret_error);
 	static int method_clear(sd_bus_message* message, void* userdata, sd_bus_error* ret_error);
 	static int on_cleanup_timer(sd_event_source* source, std::uint64_t usec, void* userdata);
+	static int on_connection_gone(sd_bus_track* track, void* userdata);
+
+	void watch_client(const std::string& request_id, sd_bus_message* message);
+	void connection_gone(const std::string& request_id);
 
 	bool clear(const std::string& request_id, uid_t caller_uid);
 	void worker_loop();
 	void purge_finished();
 
 	Authenticator& authenticator_;
+	sd_bus* bus_ = nullptr;
 	sd_bus_slot* slot_ = nullptr;
 	sd_event_source* cleanup_timer_ = nullptr;
 
@@ -119,6 +142,8 @@ class AuthenticationService {
 	std::set<uid_t> busy_callers_;
 	std::optional<std::string> active_request_;
 	std::shared_ptr<Request> pending_;
+	// Only used by the thread of the event loop (the handlers of the methods, the timer, the end)
+	std::map<std::string, std::unique_ptr<Watch>> watches_;
 	bool stopping_ = false;
 	std::thread worker_;
 };

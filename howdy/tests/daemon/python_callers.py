@@ -438,6 +438,74 @@ async def authentication():
 
 asyncio.run(authentication())
 
+print("--- the client of a request is gone")
+
+
+class BusDaemon:
+	"""Answers what following a client asks the bus for"""
+
+	def __init__(self, pid, there=True):
+		self.answers = {"GetConnectionUnixProcessID": pid, "NameHasOwner": there}
+
+	async def call(self, msg):
+		# As the bus does it: nobody can be asked for the process ID of one who has left
+		if msg.member == "GetConnectionUnixProcessID":
+			if not self.answers["NameHasOwner"]:
+				return types.SimpleNamespace(
+					message_type=MessageType.ERROR, body=["no such name"]
+				)
+		return types.SimpleNamespace(
+			message_type=MessageType.METHOD_RETURN, body=[self.answers[msg.member]]
+		)
+
+
+def name_gone(name):
+	return types.SimpleNamespace(
+		message_type=MessageType.SIGNAL,
+		member="NameOwnerChanged",
+		sender="org.freedesktop.DBus",
+		body=[name, name, ""],
+	)
+
+
+async def clients():
+	interface = new_interface(UIDS)
+	program = subprocess.Popen(["sleep", "30"])
+	interface.bus = BusDaemon(program.pid)
+	interface.requests = {"r1": request(), "r2": request()}
+	await interface.follow_client("r1", ":one", interface.requests["r1"]["timeout"])
+	await interface.follow_client("r2", ":two", interface.requests["r2"]["timeout"])
+	timeout = interface.requests["r1"]["timeout"]
+	check("the program is there", timeout.process_ended(), False)
+	interface.on_message(name_gone(":one"))
+	check(
+		"the connection is gone: that request is cancelled",
+		[
+			(r["cancel"].is_set(), r["timeout"].connection_lost, str(r["status"]))
+			for r in interface.requests.values()
+		],
+		[(True, True, "CANCELLING"), (False, False, "RUNNING")],
+	)
+	program.kill()
+	program.wait()
+	check("the program has ended", timeout.process_ended(), True)
+	timeout.close()
+	check("closed: nothing is said about it", timeout.process_ended(), False)
+	interface.requests["r2"]["timeout"].close()
+
+	interface.requests = {"r3": request()}
+	interface.bus = BusDaemon(os.getpid(), there=False)
+	await interface.follow_client("r3", ":three", interface.requests["r3"]["timeout"])
+	check(
+		"gone before it was followed: cancelled",
+		interface.requests["r3"]["cancel"].is_set(),
+		True,
+	)
+	interface.requests["r3"]["timeout"].close()
+
+
+asyncio.run(clients())
+
 print("--- management daemon")
 
 
@@ -1626,6 +1694,28 @@ def failed_authentication(used):
 		auth_module.VideoCapture = original
 	return status, daemon._initialized, daemon._model_options
 
+
+def ended_before_the_camera():
+	"""(status, whether the camera was opened) for a client whose process is gone"""
+	daemon = object.__new__(auth_module.HowdyAuthenticator)
+	daemon.__dict__.update(_camera_lock=threading.Lock())
+	timeout = auth_module.Timeout(0)
+	timeout.process_ended = lambda: True
+	opened = []
+	original = auth_module.VideoCapture
+	auth_module.VideoCapture = opened.append
+	try:
+		status = daemon.authenticate("someone", [], threading.Event(), timeout)
+	finally:
+		auth_module.VideoCapture = original
+	return status, bool(opened)
+
+
+check(
+	"the client's process has ended: the camera stays closed",
+	ended_before_the_camera(),
+	(auth_module.HowdyStatus.Cancelled, False),
+)
 
 check(
 	"the models are loaded anew",
