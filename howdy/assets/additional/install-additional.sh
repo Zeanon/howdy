@@ -19,38 +19,34 @@ back_up() {
 # The files come from next to this script, not from the directory it is started from
 cd -- "$SCRIPT_DIR" || exit 1
 
-read -p "Install kde-fingerprint pam file? [y|N]" kde
-kde="${kde:=N}"
-case $kde in
-    y|Y)
-        if [ -f /etc/pam.d/kde-fingerprint ]; then
-            read -p "Back up kde-fingerprint pam file? [y|N]" backup
-            backup="${backup:=N}"
-            case $backup in
-                y|Y) back_up /etc/pam.d/kde-fingerprint || exit 1 ;;
-                *) echo "Did not back up kde-fingerprint pam file" ;;
-            esac
-        fi
-        cp bin/kde-fingerprint /etc/pam.d/ && echo "Installed kde-fingerprint pam file" ;;
-    *) echo "Did not install kde-fingerprint pam file" ;;
-esac
+# Asks for a group of PAM files and installs them: install_group <question> <file>...
+install_group() {
+    local question="$1" answer backup name
+    shift
+    read -p "$question [y|N] " answer
+    case "${answer:-N}" in
+        y|Y) ;;
+        *) echo "Did not install $*"; echo; return ;;
+    esac
+    read -p "Back up the files that are there? [Y|n] " backup
+    for name in "$@"; do
+        case "${backup:-Y}" in
+            n|N) ;;
+            *) if [ -f "/etc/pam.d/$name" ]; then back_up "/etc/pam.d/$name" || exit 1; fi ;;
+        esac
+        # (cp would keep the mode of a file that is there)
+        install -m 644 "bin/$name" "/etc/pam.d/$name" && echo "Installed the $name pam file"
+    done
+    echo
+}
+
+echo "These files replace PAM files of the system. A mistake in one of them can lock you out:"
+echo "keep a root shell open until you have tried them."
 echo
 
-read -p "Install polkit pam file? [y|N]" polkit
-polkit="${polkit:=N}"
-case $polkit in
-    y|Y)
-        if [ -f /etc/pam.d/polkit-1 ]; then
-            read -p "Back up polkit pam file? [y|N]" backup
-            backup="${backup:=N}"
-            case $backup in
-                y|Y) back_up /etc/pam.d/polkit-1 || exit 1 ;;
-                *) echo "Did not back up polkit pam file" ;;
-            esac
-        fi 
-        cp bin/polkit-1 /etc/pam.d/ && echo "Installed polkit pam file" ;;
-    *) echo "Did not install polkit pam file" ;;
-esac
-echo
+install_group "Install the KDE pam files (kde, kde-fingerprint, kde-smartcard)?" kde kde-fingerprint kde-smartcard
+install_group "Install the gdm pam files (gdm-password, gdm-fingerprint)?" gdm-password gdm-fingerprint
+install_group "Install the sudo and su pam files (sudo, sudo-i, su, su-l)?" sudo sudo-i su su-l
+install_group "Install the polkit pam file?" polkit-1
 
 echo "Done"

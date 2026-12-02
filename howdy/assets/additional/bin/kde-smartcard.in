@@ -1,0 +1,5 @@
+#%PAM-1.0
+
+# The smartcard login of KDE is off
+auth	requisite	pam_deny.so
+account	requisite	pam_deny.so

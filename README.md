@@ -376,7 +376,9 @@ sudo systemctl restart howdy-authentication.service
 
 Polkit prompts (e.g. for the lock screen on some desktops) need nothing more: the installation puts a drop-in for `polkit-agent-helper@.service` that gives it `/dev/uinput`, which `workaround=input` presses Enter with (meson option `install_polkit_dropin`). It is `10-howdy.conf` in `polkit-agent-helper@.service.d` below the system unit directory of systemd, and counts after `sudo systemctl daemon-reload`.
 
-`additional/install-additional.sh` installs optional PAM files for KDE's fingerprint prompt and polkit. It asks before changing anything and offers to back up existing files.
+`additional/install-additional.sh` installs optional PAM files for the lock screen of KDE, the login of gdm, `sudo` and `su`, and polkit. They replace the files of the distribution (written for Debian), so look at them first and keep a root shell open until you have tried them. The script asks for each group before changing anything and backs up existing files unless told not to.
+
+The file for KDE's password prompt (`kde`) includes `common-auth`. Leave Howdy off there when you use it: run `sudo pam-auth-update` and deselect `Howdy`. Otherwise the password prompt scans for the face as well, beside the one of `kde-fingerprint`.
 
 ### 4. Add your face
 
@@ -511,7 +513,7 @@ sudo systemctl disable --now howdy-authentication.service
 sudo systemctl --global disable howdy-auth-popup.service
 ```
 
-The face models in `/var/lib/howdy` (before: `/usr/local/etc/howdy/models`), the downloaded models in `/usr/local/share/howdy`, the cache in `/var/cache/howdy` and the logs in `/var/log/howdy` can be deleted manually. If you installed polkit or KDE PAM files with `install-additional.sh`, restore your backups from `/etc/pam.d/*.bak`.
+The face models in `/var/lib/howdy` (before: `/usr/local/etc/howdy/models`), the downloaded models in `/usr/local/share/howdy`, the cache in `/var/cache/howdy` and the logs in `/var/log/howdy` can be deleted manually. If you installed PAM files with `install-additional.sh`, restore your backups from `/etc/pam.d/*.bak`.
 
 ## Contributing
 

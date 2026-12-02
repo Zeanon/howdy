@@ -4,15 +4,17 @@
 # Taken from gdm3’s gdm-fingerprint
 auth		requisite														pam_nologin.so
 auth		required														pam_succeed_if.so user != root quiet_success
-auth		[success=1 new_authtok_reqd=ok ignore=ignore default=bad]		@pamdir@/pam_howdy.so password=false fingerprint:timeout=-1 face-auth:show-auth-popup=false quiet
-auth	requisite															pam_deny.so
-# auth		optional														pam_kwallet5.so
+auth		[success=1 ignore=ignore default=bad]							@pamdir@/pam_howdy.so password=false fingerprint:timeout=-1 face-auth:show-auth-popup=false quiet
+auth		requisite														pam_deny.so
+
 @include common-account
+
 # SELinux needs to be the first session rule. This ensures that any
 # lingering context has been cleared. Without this it is possible
 # that a module could execute code in the wrong domain.
 session		[success=ok ignore=ignore module_unknown=ignore default=bad]	pam_selinux.so close
 session		required														pam_loginuid.so
+
 # SELinux needs to intervene at login time to ensure that the process
 # starts in the proper default security context. Only sessions which are
 # intended to run in the user's context should be run after this.
@@ -25,5 +27,5 @@ session		required														pam_limits.so
 session		required														pam_env.so readenv=1
 session		required														pam_env.so readenv=1 envfile=/etc/default/locale
 @include common-session
-session		optional														pam_kwallet5.so auto_start
+
 password	required														@pamdir@/pam_howdy.so password=false fingerprint:timeout=-1 face-auth:show-auth-popup=false quiet

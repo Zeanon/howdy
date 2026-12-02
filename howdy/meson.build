@@ -516,20 +516,26 @@ if get_option('install_polkit_dropin')
 endif
 
 additional_dir = join_paths(meson.current_source_dir(), '../additional')
-kde_fingerprint = configure_file(
-	input: 'assets/additional/bin/kde-fingerprint.in',
-	output: 'kde-fingerprint',
-	configuration: {'pamdir': pamdir}
-)
-polkit = configure_file(
-	input: 'assets/additional/bin/polkit-1.in',
-	output: 'polkit-1',
-	configuration: {'pamdir': pamdir}
-)
-additional_bin = [
-	kde_fingerprint,
-	polkit,
+# The PAM files of install-additional.sh
+additional_bin = []
+foreach name : [
+	'gdm-password',
+	'gdm-fingerprint',
+	'kde',
+	'kde-fingerprint',
+	'kde-smartcard',
+	'sudo',
+	'sudo-i',
+	'su',
+	'su-l',
+	'polkit-1',
 ]
+	additional_bin += configure_file(
+		input: 'assets/additional/bin' / name + '.in',
+		output: name,
+		configuration: {'pamdir': pamdir}
+	)
+endforeach
 run_target(
 	'configure-additional-howdy-authentication-override',
 	command: [
@@ -567,14 +573,14 @@ run_target(
 	command: [
 		'install',
 		'-D',
-		'-m', '0755',
+		# PAM files, nothing runs them
+		'-m', '0644',
 		'-t',
 		join_paths(
 			meson.current_source_dir(),
 			'../additional/bin',
 		),
-		kde_fingerprint,
-		polkit,
+		additional_bin,
 	],
 )
 
