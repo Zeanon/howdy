@@ -1728,6 +1728,212 @@ check(
 	(auth_module.HowdyStatus.Error, True, "loaded"),
 )
 
+print("--- the CNN detector of dlib in a process of its own")
+CNN_MODEL = os.path.join(
+	os.environ.get("DLIB_DATA_DIR", "/usr/local/share/howdy/dlib-models"),
+	"mmod_human_face_detector.dat",
+)
+try:
+	import dlib as real_dlib
+except ImportError:
+	real_dlib = None
+
+
+def longest_pause(call):
+	"""The longest time another thread of Python is held up while call runs, and the
+	time the call takes, in seconds"""
+	ticks = []
+	done = threading.Event()
+
+	def tick():
+		while not done.wait(0.005):
+			ticks.append(time.monotonic())
+
+	ticker = threading.Thread(target=tick)
+	ticker.start()
+	time.sleep(0.05)
+	start = time.monotonic()
+	call()
+	end = time.monotonic()
+	done.set()
+	ticker.join()
+	inside = [start] + [at for at in ticks if start < at < end] + [end]
+	return max(b - a for a, b in zip(inside, inside[1:])), end - start
+
+
+if real_dlib is None or not os.path.isfile(CNN_MODEL):
+	print("SKIP  dlib or its CNN model is not there")
+else:
+	import cv2
+
+	from howdy import cnn_process
+
+	detector = cnn_process.CnnDetector(CNN_MODEL)
+	direct = real_dlib.cnn_face_detection_model_v1(CNN_MODEL)
+	frame = np.random.default_rng(1).integers(0, 255, (240, 320), np.uint8)
+	pictures = os.environ.get("HOWDY_TEST_IMAGE_DIR")
+	if pictures:
+		picture = cv2.imread(os.path.join(pictures, "2008_002079.jpg"), 0)
+		if picture is not None:
+			frame = cv2.resize(picture, None, fx=0.5, fy=0.5)
+
+	def found(detect, image):
+		return [
+			(f.rect.left(), f.rect.top(), f.rect.right(), f.rect.bottom())
+			for f in detect(image, 1)
+		]
+
+	check(
+		"the same faces as in this process",
+		found(detector, frame),
+		found(direct, frame),
+	)
+	color = np.dstack([frame] * 3)
+	check("and in a color image", found(detector, color), found(direct, color))
+	pause, took = longest_pause(lambda: detector(frame, 1))
+	check("other threads go on meanwhile", pause < max(took / 2, 0.1), True)
+	detector.process.kill()
+	detector.process.wait()
+	check(
+		"a process that has died is replaced",
+		found(detector, frame),
+		found(direct, frame),
+	)
+	process = detector.process
+	detector.close()
+	check("closed: the process has ended", process.returncode, 0)
+	try:
+		cnn_process.CnnDetector(CNN_MODEL + ".missing")
+		outcome = "no error"
+	except RuntimeError:
+		outcome = "an error"
+	check("a model that can not be loaded", outcome, "an error")
+
+# Without a picture with a face both find nothing above: what goes to the process and comes
+# back is checked with a dlib in it that tells what it got
+FAKE_DLIB = """
+import os, runpy, sys, types
+
+script, marker = sys.argv[1:3]
+sys.argv = [script, sys.argv[3]]
+
+
+class Rect:
+	def __init__(self, *corners):
+		self.corners = corners
+
+	def left(self):
+		return self.corners[0]
+
+	def top(self):
+		return self.corners[1]
+
+	def right(self):
+		return self.corners[2]
+
+	def bottom(self):
+		return self.corners[3]
+
+
+def detector(image, upsample):
+	# Ends once in the middle of a frame, as long as the marker is there
+	if os.path.exists(marker):
+		if os.path.getsize(marker) == 0:
+			os.remove(marker)
+		os._exit(1)
+	first = Rect(image.shape[1], image.shape[0], int(image.sum()), upsample)
+	return [
+		types.SimpleNamespace(rect=first, confidence=0.5),
+		types.SimpleNamespace(rect=Rect(-4, -3, -2, image.ndim), confidence=1.5),
+	]
+
+
+sys.modules["dlib"] = types.SimpleNamespace(
+	cnn_face_detection_model_v1=lambda model: detector
+)
+runpy.run_path(script, run_name="__main__")
+"""
+
+
+# This process gets a stand-in too, so that it runs without dlib (as in the CI)
+class Rectangle:
+	def __init__(self, left, top, right, bottom):
+		self.corners = left, top, right, bottom
+
+	def left(self):
+		return self.corners[0]
+
+	def top(self):
+		return self.corners[1]
+
+	def right(self):
+		return self.corners[2]
+
+	def bottom(self):
+		return self.corners[3]
+
+
+print("--- what goes to the process of the CNN detector and comes back")
+from howdy import cnn_process  # noqa: E402
+
+MARKER = os.path.join(WORK_DIR, "detector-ends")
+popen = subprocess.Popen
+
+
+def with_fake_dlib(command, **options):
+	python, isolated, script, model = command
+	return popen([python, isolated, "-c", FAKE_DLIB, script, MARKER, model], **options)
+
+
+def answers(image, upsample):
+	return [
+		(
+			f.rect.left(),
+			f.rect.top(),
+			f.rect.right(),
+			f.rect.bottom(),
+			f.confidence,
+		)
+		for f in detector(image, upsample)
+	]
+
+
+def outcome():
+	try:
+		return answers(gray, 1)
+	except RuntimeError:
+		return "an error"
+
+
+gray = np.arange(12, dtype=np.uint8).reshape(3, 4)
+expected = [(4, 3, 66, 1, 0.5), (-4, -3, -2, 2, 1.5)]
+installed_dlib = sys.modules.get("dlib")
+sys.modules["dlib"] = types.SimpleNamespace(rectangle=Rectangle)
+cnn_process.subprocess.Popen = with_fake_dlib
+try:
+	detector = cnn_process.CnnDetector("model")
+	check("a gray image and the faces", answers(gray, 1), expected)
+	check(
+		"a color image that is a view",
+		answers(np.dstack([gray] * 3)[:, ::-1], 2),
+		[(4, 3, 198, 2, 0.5), (-4, -3, -2, 3, 1.5)],
+	)
+	with open(MARKER, "w"):
+		pass
+	check("ends during a frame: a new one gets it", outcome(), expected)
+	# With something in it the marker stays, every process ends
+	with open(MARKER, "w") as marker_file:
+		marker_file.write("always")
+	check("ends every time: an error", outcome(), "an error")
+	os.remove(MARKER)
+	check("and the next frame is looked at again", outcome(), expected)
+	detector.close()
+finally:
+	cnn_process.subprocess.Popen = popen
+	del sys.modules["dlib"]
+	if installed_dlib is not None:
+		sys.modules["dlib"] = installed_dlib
+
 print("--- howdy add with the CNN detector of dlib")
 from unittest import mock  # noqa: E402
 

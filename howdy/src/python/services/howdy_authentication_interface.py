@@ -403,6 +403,9 @@ class HowdyAuthenticator:
 
 	def _initialize_models(self):
 		# The old ones go first, and none stays of a check that is turned off now
+		close_detector = getattr(self.face_detector, "close", None)
+		if close_detector is not None:
+			close_detector()
 		self.face_encoder = None
 		self.face_detector = None
 		self.pose_predictor = None
@@ -456,7 +459,10 @@ class HowdyAuthenticator:
 				):
 					syslog.syslog(syslog.LOG_ERR, "DLib Face-Detector model does not exist")
 					error_message()
-				self.face_detector = dlib.cnn_face_detection_model_v1(
+				# In a process of its own: here it would stall every other thread
+				from . import cnn_process
+
+				self.face_detector = cnn_process.CnnDetector(
 					paths_factory.mmod_human_face_detector_path()
 				)
 			else:

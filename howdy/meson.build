@@ -677,6 +677,7 @@ if need_py
 	if need_py_capture
 		py_top += [
 			'src/python/face/anti_spoof_core.py',
+			'src/python/face/cnn_process.py',
 			'src/python/face/dlib_face.py',
 			'src/python/enroll/enroll_capture.py',
 			'src/python/enroll/enroll_helper.py',
