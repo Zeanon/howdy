@@ -90,8 +90,9 @@ inline int face_auth_result_to_pam_result(const FaceAuthenticator::Result& resul
 		case FaceAuthenticator::Result::Busy:
 		case FaceAuthenticator::Result::NoDevice:
 		case FaceAuthenticator::Result::NoMatch:
-		case FaceAuthenticator::Result::Timeout:
-		case FaceAuthenticator::Result::TooDark: return PAM_AUTH_ERR;
+		case FaceAuthenticator::Result::Timeout: return PAM_AUTH_ERR;
+		// In the dark the face can not be tried again: as if the tries were used up
+		case FaceAuthenticator::Result::TooDark:
 		case FaceAuthenticator::Result::MaxTries: return PAM_MAXTRIES;
 		case FaceAuthenticator::Result::InvalidUser: return PAM_USER_UNKNOWN;
 		case FaceAuthenticator::Result::Error:

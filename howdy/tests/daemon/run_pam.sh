@@ -240,6 +240,18 @@ run_pam
 expect "the global timeout: a failed attempt" "$(result_of)" 7
 sleep 2
 
+echo "--- too dark"
+# Every frame counts as too dark: no further tries, the same result as when they are used up
+cp "$T/etc/config.ini" "$T/config.ini.saved"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" video.dark_threshold=0
+chmod 644 "$T/etc/config.ini"
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
+run_pam
+expect "too dark: PAM_MAXTRIES" "$(result_of)" 11
+expect "and not taken for a timeout" "$(has "Face authentication timeout reached")" no
+cp "$T/config.ini.saved" "$T/etc/config.ini"
+sleep 2
+
 echo "--- a wrong password and a face that does not match"
 echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay" > "$CONFDIR/howdy-test"
 run_pam
