@@ -847,12 +847,15 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				fingerprint_task.stop(false);
 
 				pam_res = fingerprint_task.get();
-				if (pam_res == PAM_SUCCESS && !no_confirmation) {
-					if (blank_lines) {
-						conv_function(PAM_TEXT_INFO, "");
-					}
-					conv_function(PAM_TEXT_INFO, translate_with_name("Fingerprint authenticated as {}", username).c_str());
+				if (pam_res == PAM_SUCCESS) {
+					// quiet is for the user, the log says how the authentication went in any case
 					howdy_log(LOG_INFO, "Authenticated with fingerprint");
+					if (!no_confirmation) {
+						if (blank_lines) {
+							conv_function(PAM_TEXT_INFO, "");
+						}
+						conv_function(PAM_TEXT_INFO, translate_with_name("Fingerprint authenticated as {}", username).c_str());
+					}
 				}
 				return pam_res;
 			}
@@ -871,9 +874,11 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				fingerprint_task.stop(false);
 
 				pam_res = pass_task.get();
-				if (pam_res == PAM_SUCCESS && !no_confirmation) {
-					conv_function(PAM_TEXT_INFO, translate_with_name("Password authenticated as {}", username).c_str());
+				if (pam_res == PAM_SUCCESS) {
 					howdy_log(LOG_INFO, "Authenticated with password");
+					if (!no_confirmation) {
+						conv_function(PAM_TEXT_INFO, translate_with_name("Password authenticated as {}", username).c_str());
+					}
 				}
 				return pam_res;
 			}
