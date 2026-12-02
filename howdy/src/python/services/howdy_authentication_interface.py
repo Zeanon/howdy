@@ -1226,7 +1226,7 @@ class AuthenticationInterface(ServiceInterface):
 
 	async def watch_disconnects(self):
 		"""Have the bus tell about every connection that goes away, see on_message()"""
-		await self._bus_daemon(
+		reply = await self._bus_daemon(
 			"AddMatch",
 			"s",
 			[
@@ -1234,6 +1234,11 @@ class AuthenticationInterface(ServiceInterface):
 				"interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''"
 			],
 		)
+		if reply.message_type == MessageType.ERROR:
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				f"Closed connections of clients can not be seen: {reply.body[0]}",
+			)
 
 	def on_message(self, msg):
 		"""A message handler of the bus, for the connections that go away"""
