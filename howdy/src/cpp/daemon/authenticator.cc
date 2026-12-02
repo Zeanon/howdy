@@ -6,10 +6,12 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
@@ -276,12 +278,22 @@ void Authenticator::initialize_models(bool landmarks) {
 	if (use_openvino_) {
 #ifdef HOWDY_WITH_OPENVINO
 		try {
-			backend_ = create_openvino_backend(openvino_device_, landmarks);
+			// The checks are loaded while the face models are: they do not depend on each other. A model that
+			// fails is the error of the whole, the others are waited for when the futures are left.
+			std::future<std::unique_ptr<SpoofDetector>> spoof;
 			if (use_anti_spoof_) {
-				spoof_detector_ = std::make_unique<SpoofDetector>(openvino_device_);
+				spoof = std::async(std::launch::async, [this] { return std::make_unique<SpoofDetector>(openvino_device_); });
 			}
+			std::future<std::unique_ptr<SpoofDetectorFlir>> flir;
 			if (use_damo_flir_) {
-				spoof_detector_flir_ = std::make_unique<SpoofDetectorFlir>(openvino_device_);
+				flir = std::async(std::launch::async, [this] { return std::make_unique<SpoofDetectorFlir>(openvino_device_); });
+			}
+			backend_ = create_openvino_backend(openvino_device_, landmarks);
+			if (spoof.valid()) {
+				spoof_detector_ = spoof.get();
+			}
+			if (flir.valid()) {
+				spoof_detector_flir_ = flir.get();
 			}
 		} catch (const ModelException& exc) {
 			log(LOG_ERR, std::string("OpenVINO init failed: '") + exc.what() + "'");

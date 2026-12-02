@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <mutex>
 #include <numeric>
 #include <stdexcept>
@@ -94,17 +95,29 @@ cv::Rect clamp_rect(const dlib::rectangle& face, int width, int height) {
 
 class OpenVINOFaceBackend final : public FaceBackend {
   public:
-	OpenVINOFaceBackend(const std::string& device, bool with_landmarks)
-		: detector_(DET_XML, "Face-Detector", device), encoder_(REID_XML, "Face-Encoder", device) {
+	OpenVINOFaceBackend(const std::string& device, bool with_landmarks) {
+		// The models are loaded side by side: reading and compiling each one takes its time, and they do
+		// not depend on each other. A model that fails is the error of the whole, the others are waited
+		// for when the futures are left.
+		const auto load = [&device](const char* file, const char* description) {
+			return std::async(std::launch::async, [&device, file, description] { return std::make_unique<OpenVINOModel>(file, description, device); });
+		};
+		auto encoder = load(REID_XML, "Face-Encoder");
+		std::future<std::unique_ptr<OpenVINOModel>> landmarks;
 		if (with_landmarks) {
-			landmarks_ = std::make_unique<OpenVINOModel>(LANDMARK_MODEL_XML, "Landmark-Model", device);
+			landmarks = load(LANDMARK_MODEL_XML, "Landmark-Model");
+		}
+		detector_ = std::make_unique<OpenVINOModel>(DET_XML, "Face-Detector", device);
+		encoder_ = encoder.get();
+		if (with_landmarks) {
+			landmarks_ = landmarks.get();
 		}
 
-		const auto det_shape = detector_.input_shape();
+		const auto det_shape = detector_->input_shape();
 		det_h_ = static_cast<int>(det_shape.at(2));
 		det_w_ = static_cast<int>(det_shape.at(3));
 
-		const auto enc_shape = encoder_.input_shape();
+		const auto enc_shape = encoder_->input_shape();
 		enc_h_ = static_cast<int>(enc_shape.at(2));
 		enc_w_ = static_cast<int>(enc_shape.at(3));
 	}
@@ -112,7 +125,7 @@ class OpenVINOFaceBackend final : public FaceBackend {
 	std::vector<dlib::rectangle> detect(const cv::Mat& gray_frame) override {
 		const int h = gray_frame.rows;
 		const int w = gray_frame.cols;
-		const auto results = detector_.infer(blob_from_image(ensure_bgr(gray_frame), det_w_, det_h_));
+		const auto results = detector_->infer(blob_from_image(ensure_bgr(gray_frame), det_w_, det_h_));
 
 		// [1, 1, N, 7]: image_id, label, conf, x_min, y_min, x_max, y_max
 		std::vector<dlib::rectangle> detections;
@@ -168,7 +181,7 @@ class OpenVINOFaceBackend final : public FaceBackend {
 			return std::nullopt;
 		}
 
-		auto embedding = encoder_.infer(blob_from_image(bgr(cv::Rect(x1, y1, x2 - x1, y2 - y1)), enc_w_, enc_h_));
+		auto embedding = encoder_->infer(blob_from_image(bgr(cv::Rect(x1, y1, x2 - x1, y2 - y1)), enc_w_, enc_h_));
 
 		const float norm = std::sqrt(std::inner_product(embedding.begin(), embedding.end(), embedding.begin(), 0.0F));
 		if (norm > 0) {
@@ -184,8 +197,8 @@ class OpenVINOFaceBackend final : public FaceBackend {
 	}
 
   private:
-	OpenVINOModel detector_;
-	OpenVINOModel encoder_;
+	std::unique_ptr<OpenVINOModel> detector_;
+	std::unique_ptr<OpenVINOModel> encoder_;
 	std::unique_ptr<OpenVINOModel> landmarks_;
 	int det_w_ = 0;
 	int det_h_ = 0;
