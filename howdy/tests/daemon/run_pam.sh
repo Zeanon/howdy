@@ -82,7 +82,9 @@ ffmpeg -loglevel error -y -loop 1 -i "$IMG_DIR/2008_001009.jpg" -t 3 -r 15 -pix_
 # The user whose face is checked, not root of the namespace
 USER_NAME="$REAL_USER"
 MODEL="$T/models/$USER_NAME.dat"
-"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$CONFIG_TEMPLATE" "$T/etc/config.ini" \
+# No password prompt of the module, whatever the shipped config says: the tests that are about it turn it on
+# with the argument "password"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$CONFIG_TEMPLATE" "$T/etc/config.ini" password.enable=false \
 	"video.device_path=$T/still.mp4" video.recording_plugin=ffmpeg video.device_format=mov face_authentication.timeout=3 \
 	face_authentication.micromotion_detection=false face_authentication.texture_detection=false face_authentication.similarity_detection=false
 chmod 644 "$T/etc/config.ini"
