@@ -200,21 +200,28 @@ expect "a failed attempt, then the right face" "$RESULTS" "11 0 exit 0"
 
 echo "--- the program stalls during the scan"
 # The daemon does not hear from the module and ends the scan (KEEPALIVE_TIMEOUT): a failed attempt,
-# the next one is started. The face of the second one is the right one
-echo "auth required $PAM_DIR/pam_howdy.so face-auth:max-tries=2" > "$CONFDIR/howdy-stall"
+# the next one is started. The face of the second one is the right one. The scan takes 20 seconds to time
+# out by itself, so only the stall can bring the second attempt soon
+echo "auth required $PAM_DIR/pam_howdy.so face-auth:max-tries=2 face-auth:timeout=20" > "$CONFDIR/howdy-stall"
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
+: > "$T/stall.out"
+stall_started=$SECONDS
 ( LD_PRELOAD="$PRELOAD" timeout 30 "$PAM_DIR/pam_test" "$CONFDIR" howdy-stall "$USER_NAME" > "$T/stall.out" 2>&1 ) &
 stall_pid=$!
-sleep 1.2
-# pam_test and not what waits for it
-pkill -STOP -f "pam_test $CONFDIR howdy-stall"
+# The notice comes once the scan runs, then the daemon needs a moment to read the model
+for _ in $(seq 100); do grep -q "Please look directly into the camera" "$T/stall.out" && break; sleep 0.1; done
+sleep 0.5
+# Anchored: pam_test and not what waits for it
+# (a program that has ended already fails the checks below, it does not end the tests)
+pkill -STOP -f "^$PAM_DIR/pam_test $CONFDIR howdy-stall" || true
 sleep 1.5
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
-pkill -CONT -f "pam_test $CONFDIR howdy-stall"
+pkill -CONT -f "^$PAM_DIR/pam_test $CONFDIR howdy-stall" || true
 wait "$stall_pid" || true
 expect "a stalled program: the next attempt is made" "$(grep '^RESULT' "$T/stall.out" | cut -d' ' -f2)" 0
+expect "long before the scan would have timed out" "$([ $((SECONDS - stall_started)) -lt 15 ] && echo yes || echo "$((SECONDS - stall_started)) s")" yes
 sleep 1
 repeated genuine impostor
 expect "a success, then a face that does not match" "$RESULTS" "0 11 exit 0"
