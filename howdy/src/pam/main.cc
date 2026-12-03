@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <poll.h>
 #include <spawn.h>
 #include <stdexcept>
 #include <termios.h>
@@ -23,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <condition_variable>
 #include <cstring>
 #include <format>
@@ -557,6 +559,36 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			signal_task.activate();
 		}
 
+		// An application that does not run at a terminal can end the authentication too (a lock screen whose
+		// user has pressed Escape): it puts an eventfd into the PAM environment, HOWDY_CANCEL_FD, and writes to
+		// it. The environment of PAM is the application's, not the one of its process
+		std::optional<std::jthread> cancel_watcher;
+		if (const int cancel_fd = cancel_descriptor(pamh); cancel_fd >= 0) {
+			cancel_watcher.emplace([this, cancel_fd](const std::stop_token& stop) {
+				while (!stop.stop_requested()) {
+					pollfd watched{cancel_fd, POLLIN, 0};
+					if (poll(&watched, 1, static_cast<int>(DELAY_STEP.count())) <= 0) {
+						continue;
+					}
+					// Taken, so that it does not end the next authentication of the application as well
+					std::uint64_t value = 0;
+					if ((watched.revents & POLLIN) == 0 || read(cancel_fd, &value, sizeof(value)) != sizeof(value)) {
+						return;
+					}
+					howdy_log(LOG_INFO, "The application has ended the authentication");
+					{
+						std::unique_lock<std::mutex> lock(mutx);
+						terminate = true;
+						if (confirmation_type == ConfirmationType::Unset) {
+							confirmation_type = ConfirmationType::Terminated;
+						}
+					}
+					convar.notify_one();
+					return;
+				}
+			});
+		}
+
 		// The only settings of a face authentication that are passed to the daemon, everything else comes
 		// from the config file
 		std::vector<char const*> args;
@@ -957,6 +989,18 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	}
 
   private:
+	// The descriptor of HOWDY_CANCEL_FD in the environment of PAM, -1 without one
+	static int cancel_descriptor(pam_handle_t* pamh) {
+		const char* text = pam_getenv(pamh, "HOWDY_CANCEL_FD");
+		if (text == nullptr) {
+			return -1;
+		}
+		const std::string_view value(text);
+		int fd = -1;
+		const auto result = std::from_chars(value.data(), value.data() + value.size(), fd);
+		return result.ec == std::errc() && result.ptr == value.data() + value.size() && fd >= 0 ? fd : -1;
+	}
+
 	// The start of the authentication, the wait for the answers of the methods counts from here
 	std::chrono::steady_clock::time_point auth_started;
 

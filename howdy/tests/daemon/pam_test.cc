@@ -13,7 +13,9 @@
 //   PAM_TEST_PROMPT_FAIL=1     a password prompt can not be answered, the conversation fails
 //   PAM_TEST_HOLD_MESSAGE=<file> showing "Please look directly into the camera" lasts until the file is there
 //   PAM_TEST_UBSAN_LOG=<path>  where UBSan writes its reports, if the program is built with it
+//   PAM_TEST_CANCEL_AFTER=<ms> the program ends the authentication itself after this time, through HOWDY_CANCEL_FD
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +28,8 @@
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
+
+#include <sys/eventfd.h>
 
 #include <security/pam_appl.h>
 
@@ -141,7 +145,23 @@ bool authenticate(const char* confdir, const char* service, const char* user, in
 			const auto colon = files.find(':');
 			std::filesystem::copy_file(files.substr(0, colon), files.substr(colon + 1), std::filesystem::copy_options::overwrite_existing);
 		}
+		std::thread canceller;
+		const char* cancel_after = std::getenv("PAM_TEST_CANCEL_AFTER");
+		if (cancel_after != nullptr) {
+			const int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+			pam_putenv(handle, ("HOWDY_CANCEL_FD=" + std::to_string(fd)).c_str());
+			canceller = std::thread([fd, ms = std::atoi(cancel_after)] {
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				const std::uint64_t one = 1;
+				if (write(fd, &one, sizeof(one)) != sizeof(one)) {
+					std::printf("could not cancel\n");
+				}
+			});
+		}
 		result = pam_authenticate(handle, 0);
+		if (canceller.joinable()) {
+			canceller.join();
+		}
 		std::printf("%s %d %s\n", label, result, pam_strerror(handle, result));
 		std::fflush(stdout);
 	}

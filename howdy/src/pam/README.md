@@ -33,3 +33,10 @@ Add the following line to your PAM configuration (/etc/pam.d/your-service):
 ``` pam
 auth  sufficient  pam_howdy.so
 ```
+
+## Ending an authentication from the application
+
+An application that is not run at a terminal, a lock screen for example, can end a running
+authentication: it creates an `eventfd`, puts `HOWDY_CANCEL_FD=<descriptor>` into the environment of
+PAM (`pam_putenv()`) before `pam_authenticate()`, and writes to it when the authentication is to end.
+All methods end, the module returns `PAM_CONV_ERR` and takes the value from the descriptor.

@@ -856,6 +856,22 @@ with_options
 expect "no camera and no finger: a failed attempt" "$(result_of)" 7
 cp "$T/config.ini.saved" "$T/etc/config.ini"
 sleep 2
+echo "--- the application ends the authentication"
+# A lock screen whose user has pressed Escape writes to HOWDY_CANCEL_FD: face and finger end at once
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+echo wait > "$FPRINTD_MODE_FILE"
+start=${EPOCHREALTIME/[.,]/}
+PAM_TEST_CANCEL_AFTER=1000 with_options fingerprint fingerprint:timeout=30 face-auth:timeout=30
+took=$(((${EPOCHREALTIME/[.,]/} - start) / 1000))
+expect "during the scan: ended at once" "$(result_of) $([ "$took" -lt 4000 ] && echo at-once || echo "$took ms")" "19 at-once"
+start=${EPOCHREALTIME/[.,]/}
+PAM_TEST_CANCEL_AFTER=1000 with_options face-auth=false fingerprint fingerprint:timeout=30
+took=$(((${EPOCHREALTIME/[.,]/} - start) / 1000))
+expect "waiting for the finger alone: ended at once" "$(result_of) $([ "$took" -lt 4000 ] && echo at-once || echo "$took ms")" "19 at-once"
+echo no-prints > "$FPRINTD_MODE_FILE"
+cp "$T/config.ini.saved" "$T/etc/config.ini"
+sleep 2
 # A timeout is only said with timeout_notice
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
