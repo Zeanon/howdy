@@ -1,5 +1,7 @@
 // The module that the pam_howdy.so of the test asks for the password: writes the arguments it gets to the file
 // in PAM_TEST_UNIX_ARGS, one per line, and leaves the rest to the real pam_unix.so (REAL_PAM_UNIX).
+// With the argument "refuse" (password:refuse) it says that the password is wrong, whatever pam_unix.so says: in
+// the namespace of the test that one can not look the password up and says that it can not tell
 // With the argument "show_authtok" it is a module of the stack of its own instead: it says whether a password
 // is there for it. With "set_authtok" it is one that leaves a wrong password for the modules after it.
 #include <dlfcn.h>
@@ -38,5 +40,11 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t* pamh, int flags, int argc, cons
 	}
 	int (*authenticate)(pam_handle_t*, int, int, const char**);
 	*(void**)(&authenticate) = dlsym(handle, "pam_sm_authenticate");
-	return authenticate != NULL ? authenticate(pamh, flags, argc, argv) : PAM_AUTHINFO_UNAVAIL;
+	const int result = authenticate != NULL ? authenticate(pamh, flags, argc, argv) : PAM_AUTHINFO_UNAVAIL;
+	for (int i = 0; i < argc; i++) {
+		if (strcmp(argv[i], "refuse") == 0) {
+			return PAM_AUTH_ERR;
+		}
+	}
+	return result;
 }

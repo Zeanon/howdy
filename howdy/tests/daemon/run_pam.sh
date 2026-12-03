@@ -255,9 +255,14 @@ cp "$T/config.ini.saved" "$T/etc/config.ini"
 sleep 2
 
 echo "--- a wrong password and a face that does not match"
+echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay password:refuse" > "$CONFDIR/howdy-test"
+run_pam
+# (the face has used up its tries, which would be 11)
+expect "the result of the wrong password, also with a face that does not match" "$(result_of)" 7
+# A password that can not be looked up is no failed attempt
 echo "auth required $PAM_DIR/pam_howdy.so password password:nodelay" > "$CONFDIR/howdy-test"
 run_pam
-expect "the result of the face, the first method with a failed attempt" "$(result_of)" 11
+expect "a password that can not be checked: the result of the face" "$(result_of)" 11
 echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 
 echo "--- the daemon is restarted"
@@ -840,6 +845,17 @@ with_options face-auth=false
 expect "max_tries=-1 in the config file: the finger authenticates" "$(result_of)" 0
 echo no-prints > "$FPRINTD_MODE_FILE"
 cp "$T/config.ini.saved" "$T/etc/config.ini"
+# Without a camera the face fails (7), tries of the finger that are used up say more (11)
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.saved" "$T/etc/config.ini" video.device_path=/dev/does-not-exist
+chmod 644 "$T/etc/config.ini"
+echo nomatch-slow-stop > "$FPRINTD_MODE_FILE"
+with_options fingerprint:max-tries=1
+expect "no camera and a finger that does not match: the used up tries count" "$(result_of)" 11
+echo no-prints > "$FPRINTD_MODE_FILE"
+with_options
+expect "no camera and no finger: a failed attempt" "$(result_of)" 7
+cp "$T/config.ini.saved" "$T/etc/config.ini"
+sleep 2
 # A timeout is only said with timeout_notice
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"

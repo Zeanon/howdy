@@ -1065,12 +1065,14 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	}
 
 	/**
-	 * What the module returns when no method has succeeded: the result of the first method (face, fingerprint,
-	 * password) with a failed attempt. PAM_CONV_ERR (an error of a method, a daemon that is not there) only if no
-	 * method has a failed attempt, so that it does not hide a wrong password. PAM_AUTHINFO_UNAVAIL only if none of
-	 * the methods can be used for the user: the lock screen does not ask a module that says so again until the
-	 * screen is locked the next time. After the global timeout neither of the two: it is a failed attempt, also
-	 * when a method that was cancelled still says so.
+	 * What the module returns when no method has succeeded, by what says the most, not by which method ended
+	 * first: the result of a password with a failed attempt, the user has typed it on purpose. Then
+	 * PAM_MAXTRIES if the face or the fingerprint has used up its tries, then their other failed attempts.
+	 * PAM_CONV_ERR (an error of a method, a daemon that is not there) only if no method has a failed attempt,
+	 * so that it does not hide a wrong password. PAM_AUTHINFO_UNAVAIL only if none of the methods can be used
+	 * for the user: the lock screen does not ask a module that says so again until the screen is locked the
+	 * next time. After the global timeout neither of the two: it is a failed attempt, also when a method that
+	 * was cancelled still says so.
 	 */
 	int failure_status() {
 		struct Method {
@@ -1078,15 +1080,17 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			bool finished;
 			int status;
 		};
+		// Of the same rank the one that is first counts
 		const std::array<Method, 3> methods{{
+			{password, password_finished, password_status_code},
 			{face_auth, howdy_finished, howdy_status_code},
 			{fingerprint, fingerprint_finished, fingerprint_status_code},
-			{password, password_finished, password_status_code},
 		}};
 
 		bool unavailable = false;
 		bool unanswered = false;
 		bool error = false;
+		std::optional<int> attempt;
 		for (const auto& method : methods) {
 			if (!method.enabled) {
 				continue;
@@ -1097,11 +1101,17 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				unavailable = true;
 			} else if (method.status == PAM_CONV_ERR) {
 				error = true;
-			} else {
+			} else if (&method == &methods.front()) {
+				// The password
 				return method.status;
+			} else if (!attempt.has_value() || method.status == PAM_MAXTRIES) {
+				attempt = method.status;
 			}
 		}
 
+		if (attempt.has_value()) {
+			return *attempt;
+		}
 		if (timeouted) {
 			return PAM_AUTH_ERR;
 		}
