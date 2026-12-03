@@ -69,6 +69,32 @@ class PopupSignals final : public PopupSink {
 	std::map<std::uint32_t, Shown> last_state_;
 };
 
+class AuthenticationService;
+
+// Holds a delay lock of logind, so that the computer waits for the daemon to end a running scan before
+// it goes to sleep: a camera that is open then can stay on after the wakeup. Without logind (or if it
+// refuses the lock) nothing is held, the signal is followed all the same.
+class SleepGuard final {
+  public:
+	SleepGuard(sd_bus* bus, AuthenticationService& service);
+	~SleepGuard();
+
+	SleepGuard(const SleepGuard&) = delete;
+	SleepGuard& operator=(const SleepGuard&) = delete;
+	SleepGuard(SleepGuard&&) = delete;
+	SleepGuard& operator=(SleepGuard&&) = delete;
+
+  private:
+	static int on_prepare_for_sleep(sd_bus_message* message, void* userdata, sd_bus_error* ret_error);
+	void take_lock();
+	void release_lock();
+
+	sd_bus* bus_;
+	AuthenticationService& service_;
+	sd_bus_slot* slot_ = nullptr;
+	int lock_fd_ = -1;
+};
+
 // org.boltgolt.howdy.Authentication
 class AuthenticationService {
   public:
@@ -82,6 +108,13 @@ class AuthenticationService {
 
 	// Cancel a running authentication and stop the worker
 	void shutdown();
+
+	// The computer goes to sleep: a running authentication is ended and forgotten, so that the camera
+	// is released before and the client starts a new request, and until resume() no new one is taken.
+	// Waits until the worker is done with it, but at most `wait`. Returns whether it is.
+	bool interrupt_for_sleep(std::chrono::milliseconds wait);
+	// The computer is awake again
+	void resume();
 
   private:
 	struct Request {
@@ -133,6 +166,10 @@ class AuthenticationService {
 
 	std::mutex mutex_;
 	std::condition_variable wakeup_;
+	// The worker has ended a request
+	std::condition_variable idle_;
+	// Between interrupt_for_sleep() and resume()
+	bool sleeping_ = false;
 	std::map<std::string, std::shared_ptr<Request>> requests_;
 	// A caller without privileges can only start a new authentication after this time, so it
 	// can not keep the camera busy for everybody else

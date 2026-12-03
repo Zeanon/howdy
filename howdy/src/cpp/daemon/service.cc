@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include <fcntl.h>
 #include <sys/eventfd.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -26,6 +27,12 @@ namespace {
 
 constexpr auto CLEANUP_AFTER = std::chrono::seconds(30);
 constexpr std::uint64_t CLEANUP_INTERVAL_USEC = 5ULL * 1000000ULL;
+// How long the computer is held back at most for the end of a scan: logind lets a delay lock hold
+// back the sleep for 5 seconds
+constexpr auto SLEEP_WAIT = std::chrono::milliseconds(3000);
+constexpr const char* LOGIN_BUS = "org.freedesktop.login1";
+constexpr const char* LOGIN_PATH = "/org/freedesktop/login1";
+constexpr const char* LOGIN_INTERFACE = "org.freedesktop.login1.Manager";
 constexpr auto INITIAL_KEEPALIVE = std::chrono::seconds(2);
 constexpr auto KEEPALIVE_EXTENSION = std::chrono::milliseconds(500);
 // How long the popup may go without a signal before its text is sent again, it hides
@@ -278,7 +285,32 @@ void AuthenticationService::worker_loop() {
 			active_request_.reset();
 			busy_callers_.clear();
 		}
+		idle_.notify_all();
 	}
+}
+
+bool AuthenticationService::interrupt_for_sleep(std::chrono::milliseconds wait) {
+	std::unique_lock<std::mutex> lock(mutex_);
+	sleeping_ = true;
+	for (auto it = requests_.begin(); it != requests_.end();) {
+		if (it->second->status != Status::Running) {
+			++it;
+			continue;
+		}
+		log(LOG_INFO, "Authentication " + short_id(it->first) + ": the computer goes to sleep, the running scan is cancelled");
+		// Forgotten, not only cancelled: the client that asks for it is told that there is no such
+		// request and starts a new one, which is a clean scan after the wakeup
+		it->second->status = Status::Cancelling;
+		it->second->control.cancel.store(true);
+		watches_.erase(it->first);
+		it = requests_.erase(it);
+	}
+	return idle_.wait_for(lock, wait, [this] { return !active_request_.has_value(); });
+}
+
+void AuthenticationService::resume() {
+	const std::lock_guard<std::mutex> lock(mutex_);
+	sleeping_ = false;
 }
 
 void AuthenticationService::purge_finished() {
@@ -432,6 +464,10 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 		if (self->stopping_) {
 			return sd_bus_error_set(ret_error, "org.howdy.Authentication.Busy", "An authentication is already running");
 		}
+		// No camera is opened on the way to sleep, the client asks again
+		if (has_model && self->sleeping_) {
+			return sd_bus_error_set(ret_error, "org.howdy.Authentication.Busy", "The computer goes to sleep");
+		}
 		if (has_model && self->active_request_.has_value()) {
 			if (!trusted) {
 				self->busy_callers_.insert(caller_uid);
@@ -556,6 +592,77 @@ int AuthenticationService::on_cleanup_timer(sd_event_source* source, std::uint64
 	static_cast<AuthenticationService*>(userdata)->purge_finished();
 	sd_event_source_set_time_relative(source, CLEANUP_INTERVAL_USEC);
 	sd_event_source_set_enabled(source, SD_EVENT_ON);
+	return 0;
+}
+
+// -----------------------------------------------------------------------------
+// SleepGuard
+// -----------------------------------------------------------------------------
+
+SleepGuard::SleepGuard(sd_bus* bus, AuthenticationService& service) : bus_(bus), service_(service) {
+	const int r = sd_bus_match_signal(bus_, &slot_, LOGIN_BUS, LOGIN_PATH, LOGIN_INTERFACE, "PrepareForSleep", on_prepare_for_sleep, this);
+	if (r < 0) {
+		log(LOG_WARNING, std::string("Could not watch for the sleep of the computer: ") + std::strerror(-r));
+		return;
+	}
+	take_lock();
+}
+
+SleepGuard::~SleepGuard() {
+	release_lock();
+	sd_bus_slot_unref(slot_);
+}
+
+void SleepGuard::take_lock() {
+	if (lock_fd_ >= 0) {
+		return;
+	}
+	sd_bus_error error = SD_BUS_ERROR_NULL;
+	sd_bus_message* reply = nullptr;
+	const int r = sd_bus_call_method(
+		bus_, LOGIN_BUS, LOGIN_PATH, LOGIN_INTERFACE, "Inhibit", &error, &reply, "ssss", "sleep", "Howdy", "Release the camera before the computer sleeps",
+		"delay");
+	if (r < 0) {
+		log(LOG_WARNING, std::string("Could not take a delay lock for the sleep: ") + (error.message != nullptr ? error.message : std::strerror(-r)));
+		sd_bus_error_free(&error);
+		return;
+	}
+	int fd = -1;
+	if (sd_bus_message_read(reply, "h", &fd) >= 0 && fd >= 0) {
+		// The descriptor belongs to the message
+		lock_fd_ = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+	}
+	sd_bus_message_unref(reply);
+}
+
+void SleepGuard::release_lock() {
+	if (lock_fd_ >= 0) {
+		close(lock_fd_);
+		lock_fd_ = -1;
+	}
+}
+
+int SleepGuard::on_prepare_for_sleep(sd_bus_message* message, void* userdata, sd_bus_error* /*ret_error*/) {
+	auto* self = static_cast<SleepGuard*>(userdata);
+	// Anybody can send a signal straight to the daemon: only the one of root (logind) counts
+	uid_t sender_uid = 0;
+	if (query_caller_uid(message, sender_uid) < 0 || !is_privileged(sender_uid, true)) {
+		return 0;
+	}
+	int sleeping = 0;
+	if (sd_bus_message_read(message, "b", &sleeping) < 0) {
+		return 0;
+	}
+	if (sleeping != 0) {
+		if (!self->service_.interrupt_for_sleep(SLEEP_WAIT)) {
+			log(LOG_WARNING, "The authentication did not end before the computer goes to sleep");
+		}
+		// Now the computer can go to sleep
+		self->release_lock();
+	} else {
+		self->service_.resume();
+		self->take_lock();
+	}
 	return 0;
 }
 

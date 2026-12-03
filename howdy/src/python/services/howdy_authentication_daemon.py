@@ -17,7 +17,8 @@ AUTHENTICATION_PATH = "@authentication_path@"
 
 
 async def main():
-	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+	# With file descriptors: the delay lock of logind is one
+	bus = await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
 
 	# Init the services once.
 	ui_service = UIInterface()
@@ -31,6 +32,7 @@ async def main():
 	# And when a caller goes away
 	bus.add_message_handler(auth_service.on_message)
 	await auth_service.watch_disconnects()
+	await auth_service.watch_sleep()
 
 	bus.export(POPUP_PATH, ui_service)
 	bus.export(AUTHENTICATION_PATH, auth_service)

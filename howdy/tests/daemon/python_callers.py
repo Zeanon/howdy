@@ -213,6 +213,10 @@ def new_interface(uids):
 	interface.requests = {}
 	interface.cooldown_until = {}
 	interface.busy_callers = set()
+	interface.active_request = None
+	interface.sleeping = False
+	interface.sleep_lock = None
+	interface.sleep_tasks = set()
 	return interface
 
 
@@ -505,6 +509,35 @@ async def clients():
 
 
 asyncio.run(clients())
+
+print("--- the Python daemon and the sleep of the computer")
+
+
+async def sleeping():
+	interface = new_interface(UIDS)
+	interface.requests = {"r1": request()}
+	running = interface.requests["r1"]
+	read_end, write_end = os.pipe()
+	interface.sleep_lock = write_end
+	await interface.prepare_for_sleep(":other", True)
+	check(
+		"a signal of somebody else does nothing",
+		(running["cancel"].is_set(), interface.sleeping),
+		(False, False),
+	)
+	await interface.prepare_for_sleep(":root", True)
+	check(
+		"going to sleep: the scan is cancelled and forgotten",
+		(running["cancel"].is_set(), list(interface.requests), interface.sleeping),
+		(True, [], True),
+	)
+	check("and the lock is released", os.read(read_end, 1), b"")
+	os.close(read_end)
+	await interface.prepare_for_sleep(":root", False)
+	check("awake: requests are taken again", interface.sleeping, False)
+
+
+asyncio.run(sleeping())
 
 print("--- management daemon")
 

@@ -76,6 +76,8 @@ int main() {
 		howdy::PopupSignals popup(bus.get(), event.get());
 		howdy::Authenticator authenticator(popup);
 		howdy::AuthenticationService service(bus.get(), event.get(), authenticator);
+		// A scan that is running is ended before the computer sleeps
+		const howdy::SleepGuard sleep_guard(bus.get(), service);
 
 		r = sd_bus_request_name(bus.get(), howdy::paths::BUS_NAME, 0);
 		if (r < 0) {

@@ -178,6 +178,40 @@ expect "without track-client the request goes on" "$(call GetResult s "$id")" 's
 call CancelAuthentication s "$id" > /dev/null
 wait_for_result "$id" > /dev/null
 
+echo "--- the computer goes to sleep"
+# The daemon holds a delay lock of logind and ends a running scan before it releases it. fake_logind1.py is
+# logind here, the daemon is started anew so that it takes its lock
+"$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py" > "$T/logind.log" 2>&1 &
+LOGIND=$!
+wait_for_name org.freedesktop.login1
+start_daemon "${NOLIVE[@]}"
+logind() {
+	busctl --address="$ADDR" call org.freedesktop.login1 /org/freedesktop/login1 org.howdy.Test "$@" 2>&1
+}
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+sleep 0.5
+expect "the daemon holds a lock" "$(logind Held)" "u 1"
+id=$(call StartAuthentication sas "$USER_NAME" 1 timeout=0 | cut -d'"' -f2)
+sleep 0.3
+expect "a scan runs" "$(call GetResult s "$id")" 's "RUNNING"'
+logind Sleep b true > /dev/null
+sleep 1
+expect "going to sleep: the request is gone, its client starts a new one" "$(call GetResult s "$id")" "Call failed: Unknown authentication request"
+expect "and the lock is released" "$(logind Held)" "u 0"
+expect "no new scan on the way to sleep" "$(call StartAuthentication sas "$USER_NAME" 0)" "Call failed: The computer goes to sleep"
+logind Sleep b false > /dev/null
+sleep 0.5
+expect "awake: a lock is held again" "$(logind Held)" "u 1"
+out=$(call StartAuthentication sas "$USER_NAME" 0)
+expect "and a scan is taken again" "$(cut -d' ' -f1 <<< "$out")" "s"
+call CancelAuthentication s "$(cut -d'"' -f2 <<< "$out")" > /dev/null
+sleep 1
+kill "$LOGIND"
+wait "$LOGIND" 2> /dev/null || true
+cp "$T/genuine.dat" "$MODEL"
+start_daemon "${NOLIVE[@]}"
+
 echo "--- popup signals"
 cp "$T/genuine.dat" "$MODEL"
 dbus-monitor --address "$ADDR" "type='signal',interface='org.boltgolt.howdy.AuthPopup'" > "$T/monitor.log" 2>&1 &

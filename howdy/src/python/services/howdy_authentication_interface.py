@@ -7,6 +7,7 @@ import json
 import time
 import uuid
 import select
+import asyncio
 import syslog
 import threading
 import traceback
@@ -42,6 +43,13 @@ from .recorders.video_capture import VideoCapture, NoDeviceException
 
 
 AUTHENTICATION_INTERFACE = "@authentication_interface@"
+
+# How long the computer is held back at most for the end of a scan: logind lets a delay
+# lock hold back the sleep for 5 seconds
+SLEEP_WAIT = 3
+LOGIN_BUS = "org.freedesktop.login1"
+LOGIN_PATH = "/org/freedesktop/login1"
+LOGIN_INTERFACE = "org.freedesktop.login1.Manager"
 
 # The longest timeout a caller without privileges can ask for, if the config does not
 # allow more
@@ -1056,6 +1064,11 @@ class AuthenticationInterface(ServiceInterface):
 		self.active_request = None
 		self.cooldown_until = {}
 		self.busy_callers = set()
+		# Between the computer going to sleep and being awake again
+		self.sleeping = False
+		# The delay lock of logind, see watch_sleep()
+		self.sleep_lock = None
+		self.sleep_tasks = set()
 
 	async def caller_uid(self):
 		"""The uid of the caller, identified by the bus and not by what it claims"""
@@ -1114,6 +1127,12 @@ class AuthenticationInterface(ServiceInterface):
 		has_model = preview.has_face_model
 
 		with self.lock:
+			# No camera is opened on the way to sleep, the client asks again
+			if has_model and self.sleeping:
+				raise DBusError(
+					"org.howdy.Authentication.Busy",
+					"The computer goes to sleep",
+				)
 			if has_model and self.active_request is not None:
 				if not trusted:
 					self.busy_callers.add(caller_uid)
@@ -1240,8 +1259,120 @@ class AuthenticationInterface(ServiceInterface):
 				f"Closed connections of clients can not be seen: {reply.body[0]}",
 			)
 
+	async def watch_sleep(self):
+		"""Hold a delay lock of logind, so that the computer waits for the end of a
+		running scan before it goes to sleep: a camera that is open then can stay on after
+		the wakeup. Without logind the signal is followed all the same, see on_message()"""
+		try:
+			reply = await self._bus_daemon(
+				"AddMatch",
+				"s",
+				[
+					f"type='signal',sender='{LOGIN_BUS}',path='{LOGIN_PATH}',"
+					f"interface='{LOGIN_INTERFACE}',member='PrepareForSleep'"
+				],
+			)
+			if reply.message_type == MessageType.ERROR:
+				syslog.syslog(
+					syslog.LOG_WARNING,
+					f"Could not watch for the sleep of the computer: {reply.body[0]}",
+				)
+		except Exception as exc:
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				f"Could not watch for the sleep of the computer: {exc}",
+			)
+		await self.take_sleep_lock()
+
+	async def take_sleep_lock(self):
+		if self.sleep_lock is not None:
+			return
+		try:
+			reply = await self.bus.call(
+				Message(
+					destination=LOGIN_BUS,
+					path=LOGIN_PATH,
+					interface=LOGIN_INTERFACE,
+					member="Inhibit",
+					signature="ssss",
+					body=[
+						"sleep",
+						"Howdy",
+						"Release the camera before the computer sleeps",
+						"delay",
+					],
+				)
+			)
+			if reply.message_type == MessageType.ERROR:
+				raise RuntimeError(reply.body[0])
+			self.sleep_lock = reply.unix_fds[reply.body[0]]
+		except Exception as exc:
+			syslog.syslog(
+				syslog.LOG_WARNING, f"Could not take a delay lock for the sleep: {exc}"
+			)
+
+	def release_sleep_lock(self):
+		if self.sleep_lock is not None:
+			os.close(self.sleep_lock)
+			self.sleep_lock = None
+
+	async def prepare_for_sleep(self, sender, sleeping):
+		# Anybody can send a signal straight to the daemon: only the one of root (logind)
+		# counts
+		try:
+			if not is_privileged(await query_caller_uid(self.bus, sender), True):
+				return
+		except CallerError:
+			return
+		if not sleeping:
+			with self.lock:
+				self.sleeping = False
+			await self.take_sleep_lock()
+			return
+		self.interrupt_for_sleep()
+		end = time.monotonic() + SLEEP_WAIT
+		while self.active_request is not None and time.monotonic() < end:
+			await asyncio.sleep(0.02)
+		if self.active_request is not None:
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				"The authentication did not end before the computer goes to sleep",
+			)
+		# Now the computer can go to sleep
+		self.release_sleep_lock()
+
+	def interrupt_for_sleep(self):
+		"""A running authentication is cancelled and forgotten, its client starts a new
+		request, and until the computer is awake again no new one is taken"""
+		with self.lock:
+			self.sleeping = True
+			for request_id, request in list(self.requests.items()):
+				if request["status"] != HowdyStatus.Running:
+					continue
+				syslog.syslog(
+					syslog.LOG_INFO,
+					f"Authentication {request_id[:8]}: the computer goes to sleep, the running scan is cancelled",
+				)
+				request["status"] = HowdyStatus.Cancelling
+				request["cancel"].set()
+				del self.requests[request_id]
+
 	def on_message(self, msg):
-		"""A message handler of the bus, for the connections that go away"""
+		"""A message handler of the bus, for the connections that go away and for the
+		sleep of the computer"""
+		if (
+			msg.message_type == MessageType.SIGNAL
+			and msg.member == "PrepareForSleep"
+			and msg.interface == LOGIN_INTERFACE
+			and msg.path == LOGIN_PATH
+			and msg.signature == "b"
+		):
+			# One after the other, in the order they came
+			task = asyncio.get_running_loop().create_task(
+				self.prepare_for_sleep(msg.sender, msg.body[0])
+			)
+			self.sleep_tasks.add(task)
+			task.add_done_callback(self.sleep_tasks.discard)
 		if (
 			msg.message_type == MessageType.SIGNAL
 			and msg.member == "NameOwnerChanged"
