@@ -9,8 +9,8 @@ from subprocess import Popen, PIPE, TimeoutExpired
 from cv2 import CAP_PROP_FRAME_WIDTH
 from cv2 import CAP_PROP_FRAME_HEIGHT
 
-from ..i18n import S
-from ..exit_codes import CompareResult
+from ..i18n import S  # type: ignore
+from ..exit_codes import CompareResult  # type: ignore
 from .video_capture import NoDeviceException
 
 try:

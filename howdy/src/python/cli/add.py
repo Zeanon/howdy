@@ -8,17 +8,17 @@ import time
 import asyncio
 import builtins
 
-from ..i18n import S
-from ..model_limits import (
+from ..i18n import S  # type: ignore
+from ..model_limits import (  # type: ignore
 	label_problem,
 	label_refusal,
 	many_models,
 	many_models_warning,
 )
-from .. import enroll_helper
-from .. import paths_factory
-from ..config_file import read_config, get_non_empty
-from .. import enroll_capture
+from .. import enroll_helper  # type: ignore
+from .. import paths_factory  # type: ignore
+from ..config_file import read_config, get_non_empty  # type: ignore
+from .. import enroll_capture  # type: ignore
 from .list import list_models
 from .auth import check_authorization
 from ..recorders.video_capture import VideoCapture, NoDeviceException
@@ -99,7 +99,7 @@ async def _run(dialog=None):
 
 		if use_openvino:
 			try:
-				from .. import openvino_face
+				from .. import openvino_face  # type: ignore
 
 				try:
 					face_detector = openvino_face.FaceDetector(

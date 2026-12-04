@@ -31,7 +31,7 @@ class hotkey(RubberStamp):
 
 		# Try to import the keyboard module and tell the user to install the module if that fails
 		try:
-			import keyboard
+			import keyboard  # type: ignore
 		except Exception:
 			print("\nMissing module for rubber stamp keyboard!")
 			print("Please run:")

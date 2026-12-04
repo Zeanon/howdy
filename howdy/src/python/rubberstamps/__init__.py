@@ -2,7 +2,7 @@ import os
 import re
 import time
 
-from ..i18n import S
+from ..i18n import S  # type: ignore
 
 from importlib import import_module
 

@@ -13,7 +13,7 @@ import time
 import queue
 import threading
 
-from .i18n import S
+from .i18n import S  # type: ignore
 
 
 os.environ["GDK_BACKEND"] = "x11"

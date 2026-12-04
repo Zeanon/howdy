@@ -3,7 +3,7 @@ import pwd
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType, Variant
 
-from ..caller import may_access
+from ..caller import may_access  # type: ignore
 
 POLKIT_BUS = "org.freedesktop.PolicyKit1"
 POLKIT_PATH = "/org/freedesktop/PolicyKit1/Authority"

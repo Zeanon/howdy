@@ -7,8 +7,8 @@ import cv2
 
 import numpy as np
 
-from ..i18n import S
-from ..config_file import read_config, get_optional_int
+from ..i18n import S  # type: ignore
+from ..config_file import read_config, get_optional_int  # type: ignore
 
 
 # Class to provide boilerplate code to build a video recorder with the

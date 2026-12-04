@@ -6,7 +6,7 @@ import sys
 import asyncio
 import builtins
 
-from ..i18n import S
+from ..i18n import S  # type: ignore
 from .list import list_models
 from .auth import check_authorization
 

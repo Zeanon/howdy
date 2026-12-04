@@ -6,10 +6,10 @@ import sys
 import asyncio
 import builtins
 
-from ..i18n import S
+from ..i18n import S  # type: ignore
 from .list import list_models
 from .auth import check_authorization
-from ..model_limits import label_refusal
+from ..model_limits import label_refusal  # type: ignore
 
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType

@@ -6,10 +6,10 @@ import sys
 
 from datetime import datetime, UTC
 
-from ..i18n import S
-from .. import snapshot
-from ..config_file import read_config
-from ..exit_codes import CompareResult
+from ..i18n import S  # type: ignore
+from .. import snapshot  # type: ignore
+from ..config_file import read_config  # type: ignore
+from ..exit_codes import CompareResult  # type: ignore
 from ..recorders.video_capture import VideoCapture, NoDeviceException
 
 # The snapshots are saved where only root can write, say so before the camera is used

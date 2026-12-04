@@ -2,9 +2,9 @@ import time
 
 import cv2
 
-from ..i18n import S
+from ..i18n import S  # type: ignore
 from ..recorders.video_capture import NoDeviceException
-from ..rotation import rotate_frame
+from ..rotation import rotate_frame  # type: ignore
 
 # Import the root rubberstamp class
 from . import RubberStamp

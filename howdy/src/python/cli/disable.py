@@ -7,9 +7,9 @@ import sys
 import builtins
 import fileinput
 
-from ..i18n import S
-from .. import paths_factory
-from ..config_file import option_lines, read_own_config
+from ..i18n import S  # type: ignore
+from .. import paths_factory  # type: ignore
+from ..config_file import option_lines, read_own_config  # type: ignore
 
 # Check if we have rootish rights
 # This is this far down the file so running the command for help is always possible

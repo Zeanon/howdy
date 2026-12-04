@@ -8,11 +8,11 @@ import cairo
 import syslog
 import traceback
 
-from . import paths_factory
+from . import paths_factory  # type: ignore
 from dbus_next.glib import MessageBus
 from dbus_next import BusType, Message, MessageType
 
-from .i18n import S
+from .i18n import S  # type: ignore
 
 os.environ["GDK_BACKEND"] = "x11"
 

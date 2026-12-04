@@ -8,8 +8,8 @@ import shutil
 import subprocess
 import builtins
 
-from ..i18n import S
-from .. import paths_factory
+from ..i18n import S  # type: ignore
+from .. import paths_factory  # type: ignore
 
 
 # Copied from the python elevate module (https://github.com/barneygale/elevate/blob/master/elevate/posix.py)

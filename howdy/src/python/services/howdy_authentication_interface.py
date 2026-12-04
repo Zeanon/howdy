@@ -25,21 +25,21 @@ from typing import NamedTuple
 from dbus_next import DBusError, Message, MessageType
 from dbus_next.service import ServiceInterface, method
 
-from .i18n import S
-from .config_file import read_config, get_non_empty
-from . import paths_factory
-from . import snapshot
-from .caller import (
+from .i18n import S  # type: ignore
+from .config_file import read_config, get_non_empty  # type: ignore
+from . import paths_factory  # type: ignore
+from . import snapshot  # type: ignore
+from .caller import (  # type: ignore
 	CallerError,
 	is_privileged,
 	may_access,
 	query_caller_pid,
 	query_caller_uid,
 )
-from .file_util import read_model_file
-from .enroll_capture import flatten_models
-from .rotation import applied_rotation, rotate_frame
-from .recorders.video_capture import VideoCapture, NoDeviceException
+from .file_util import read_model_file  # type: ignore
+from .enroll_capture import flatten_models  # type: ignore
+from .rotation import applied_rotation, rotate_frame  # type: ignore
+from .recorders.video_capture import VideoCapture, NoDeviceException  # type: ignore
 
 
 AUTHENTICATION_INTERFACE = "@authentication_interface@"
@@ -468,7 +468,7 @@ class HowdyAuthenticator:
 					syslog.syslog(syslog.LOG_ERR, "DLib Face-Detector model does not exist")
 					error_message()
 				# In a process of its own: here it would stall every other thread
-				from . import cnn_process
+				from . import cnn_process # type: ignore
 
 				self.face_detector = cnn_process.CnnDetector(
 					paths_factory.mmod_human_face_detector_path()
@@ -495,7 +495,7 @@ class HowdyAuthenticator:
 			)
 
 			if self.use_micromotion_detection:
-				from . import dlib_face
+				from . import dlib_face # type: ignore
 				self.micromotion_detector = dlib_face.MicroMotionDetector()
 		# fmt: on
 
@@ -505,7 +505,7 @@ class HowdyAuthenticator:
 		self.similarity_detector = None
 		# fmt: off
 		if self.use_texture_detection or self.use_similarity_detection:
-			from . import anti_spoof_core
+			from . import anti_spoof_core # type: ignore
 			if self.use_texture_detection:
 				self.texture_detector = anti_spoof_core.TextureDetector()
 			if self.use_similarity_detection:

@@ -8,7 +8,7 @@ import time
 import asyncio
 import builtins
 
-from ..i18n import S
+from ..i18n import S  # type: ignore
 from .auth import check_authorization
 
 from dbus_next.aio import MessageBus
