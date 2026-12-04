@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
 		howdy::EnrollSettings settings{
 			*backend, capture, 60, [](const std::string& line) { std::cout << "say: " << line << std::endl; }, {0.5, 0.2, 1.0, keep_open ? 60.0 : 0.2},
 		};
+		// The camera of the tests is a still picture: no step would get two different samples
+		settings.identical_threshold = 2;
 		GtkWidget* parent = nullptr;
 		if (with_parent) {
 			parent = gtk_window_new(GTK_WINDOW_TOPLEVEL);

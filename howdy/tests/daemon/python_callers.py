@@ -2019,13 +2019,87 @@ with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}):
 			dark_threshold=60,
 			dialog=mock.MagicMock(),
 			settle_seconds=0,
-			step_seconds=0,
+			hint_seconds=0,
 			init_wait_seconds=0,
 			end_wait_seconds=0,
+			# The same frame again and again
+			identical_threshold=2,
 		)
 	except Exception as exc:
 		result = repr(exc)
-check("a model is recorded", result, [[0.5, 0.25]])
+check("a model is recorded", result, [[0.5, 0.25]] * 13)
+
+print("--- howdy add keeps the samples of a step alike")
+BASE, FIRST, SECOND = [1, 0, 0], [1, 0.2, 0], [1, 0.2, 0.2]
+# One like nothing else, and one like the start but not like FIRST
+OTHER, ODD = [0, 0, 1], [1, -0.4, 0]
+# Less like the start than sudden_change_threshold
+TURNED, TURNED_MORE = [1, 0.65, 0], [1, 0.65, 0.2]
+
+
+def one_step(frames, **thresholds):
+	"""The samples of a model with one step, and what was said, if the encoder sees
+	these faces one after the other"""
+	seen = iter(frames)
+	said = []
+	with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}):
+		try:
+			samples = enroll_capture.capture_guided_samples(
+				say=said.append,
+				use_cnn=False,
+				use_openvino=True,
+				face_encoder=types.SimpleNamespace(
+					encode=lambda frame, face: np.array(next(seen))
+				),
+				face_detector=lambda frame, upsample: [rectangle],
+				video_capture=types.SimpleNamespace(
+					read_frame=lambda: (np.dstack([picture] * 3), picture.copy())
+				),
+				pose_predictor=lambda frame, face: face,
+				dark_threshold=60,
+				dialog=mock.MagicMock(),
+				steps=["a step"],
+				settle_seconds=0,
+				hint_seconds=0,
+				init_wait_seconds=0,
+				end_wait_seconds=0,
+				**thresholds,
+			)
+		except Exception as exc:
+			return repr(exc), said
+	return samples, said
+
+
+# The frontal sample, then what the step sees: a first sample, the same again, an
+# unlike one and a second sample
+result, said = one_step([BASE, FIRST, FIRST, OTHER, SECOND])
+check("neither the same again nor an unlike one", result, [BASE, FIRST, SECOND])
+check("a step that takes long says to move", any("Move" in s for s in said), True)
+check(
+	"a turned head is taken",
+	one_step([BASE, TURNED, TURNED_MORE])[0],
+	[BASE, TURNED, TURNED_MORE],
+)
+said = one_step([BASE, FIRST] + [OTHER] * 4 + [SECOND])[1]
+check("frames that are too different say so", any("less" in s for s in said), True)
+check(
+	"a duplicate of an earlier step is a sample",
+	one_step([BASE, BASE, SECOND])[0],
+	[BASE, BASE, SECOND],
+)
+# The first sample of the step is the odd one: five that disagree replace it
+check(
+	"a wrong first sample of a step is dropped",
+	one_step([BASE, ODD] + [FIRST] * 6 + [SECOND])[0],
+	[BASE, FIRST, SECOND],
+)
+check(
+	"thresholds that would block the enrollment are not taken that far",
+	one_step(
+		[BASE, FIRST, SECOND], identical_threshold=0.5, sudden_change_threshold=0.999
+	)[0],
+	[BASE, FIRST, SECOND],
+)
 
 print("--- a rubber stamp looks after the popup and the one who waits")
 

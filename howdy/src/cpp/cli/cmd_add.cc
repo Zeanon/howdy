@@ -133,6 +133,8 @@ int run_add(const Options& options) {
 			[&](const std::string& line) { say(options, line); },
 		};
 		settings.rotate = static_cast<int>(config.get_int("video", "rotate"));
+		settings.identical_threshold = config.get_float("face_authentication", "identical_threshold") / 100;
+		settings.sudden_change_threshold = config.get_float("face_authentication", "sudden_change_threshold") / 100;
 		samples = capture_guided_samples(settings);
 	} catch (const EnrollCancelled&) {
 		throw CliCancelled();

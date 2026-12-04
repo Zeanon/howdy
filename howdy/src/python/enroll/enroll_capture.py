@@ -34,12 +34,25 @@ GUIDE_STEPS = [
 # Seconds the user gets to move after each prompt (frames are read and
 # discarded so the capture never sees a stale buffered frame).
 SETTLE_SECONDS = 2.8
-# Per step: how long to look for usable frames, and how many samples to keep.
-STEP_SECONDS = 6.0
+# Per step: how many samples to keep, a step goes on until it has them. After
+# HINT_SECONDS the user is told to move, a head that is held still only gives
+# duplicates.
+HINT_SECONDS = 6.0
+HINT = "Move your head a little"
+# The one if the frames are mostly too different
+HINT_LESS = "Turn your head less"
 SAMPLES_PER_STEP = 2
-# Descriptors closer than this (euclidean, same scale as the certainty
-# threshold 0.35) add nothing to the matcher and are not stored.
-DUPLICATE_DISTANCE = 0.05
+# After this many frames in a row that are too different from the sample of the
+# step, that sample was the wrong one
+SUDDEN_CHANGES_BEFORE_RESTART = 5
+# The thresholds come from the settings of the authentication, where a value can be
+# far stricter than a head that moves a little allows: no model could be added then.
+# They are not taken beyond these
+MIN_DUPLICATE_SIMILARITY = 0.995
+MAX_SUDDEN_CHANGE_SIMILARITY = 0.95
+# What became of a frame: the samples have changed, or it was too like a sample of
+# the step, or too different from it
+CHANGED, ALIKE, DIFFERENT = "changed", "alike", "different"
 # Safety cap on samples per model (auth cost is one norm per stored vector).
 MAX_SAMPLES = 1 + len(GUIDE_STEPS) * SAMPLES_PER_STEP
 INIT_WAIT_SECONDS = 2
@@ -59,12 +72,49 @@ def frame_darkness(gsframe, np, cv2):
 	return float(np.asarray(hist).ravel()[0] / total * 100)
 
 
-def is_duplicate(descriptor, existing, np, tolerance=DUPLICATE_DISTANCE):
-	"""True when `descriptor` is within `tolerance` of any vector in `existing`."""
-	if not existing:
-		return False
-	dists = np.linalg.norm(np.array(existing) - np.array(descriptor), axis=1)
-	return bool(np.min(dists) < tolerance)
+def similarities(descriptor, existing, np):
+	"""The cosine similarity of `descriptor` to each vector in `existing`, as the
+	similarity detection of an authentication compares them."""
+	vectors = np.array(existing, dtype=float)
+	vector = np.array(descriptor, dtype=float)
+	norms = np.linalg.norm(vectors, axis=1) * np.linalg.norm(vector)
+	return vectors @ vector / np.where(norms > 0, norms, 1)
+
+
+class StepSamples:
+	"""Takes the samples of one step."""
+
+	def __init__(self, samples, np, identical_threshold, sudden_change_threshold):
+		self.samples = samples
+		self.np = np
+		self.begin = len(samples)
+		self.identical = max(identical_threshold, MIN_DUPLICATE_SIMILARITY)
+		self.sudden_change = min(sudden_change_threshold, MAX_SUDDEN_CHANGE_SIMILARITY)
+		self.sudden_changes = 0
+
+	def count(self):
+		return len(self.samples) - self.begin
+
+	def offer(self, descriptor):
+		"""CHANGED (the descriptor was added, or the ones of the step were dropped),
+		ALIKE or DIFFERENT"""
+		step = self.samples[self.begin :]
+		if step:
+			alike = similarities(descriptor, step, self.np)
+			# Adds nothing to the matcher
+			if self.np.max(alike) >= self.identical:
+				self.sudden_changes = 0
+				return ALIKE
+		if step and self.np.min(alike) < self.sudden_change:
+			self.sudden_changes += 1
+			if self.sudden_changes < SUDDEN_CHANGES_BEFORE_RESTART:
+				return DIFFERENT
+			# The step starts again
+			del self.samples[self.begin :]
+		else:
+			self.samples.append(descriptor)
+		self.sudden_changes = 0
+		return CHANGED
 
 
 def progress_line(count, total):
@@ -88,13 +138,15 @@ def capture_guided_samples(
 	clock=time.monotonic,
 	steps=GUIDE_STEPS,
 	settle_seconds=SETTLE_SECONDS,
-	step_seconds=STEP_SECONDS,
+	hint_seconds=HINT_SECONDS,
 	init_wait_seconds=INIT_WAIT_SECONDS,
 	end_wait_seconds=END_WAIT_SECONDS,
 	samples_per_step=SAMPLES_PER_STEP,
 	max_samples=MAX_SAMPLES,
 	ring_color=HIGHLIGHT_COLOR,
 	rotate=0,
+	identical_threshold=0.9975,
+	sudden_change_threshold=0.9,
 ):
 	import gi
 	import cv2
@@ -151,6 +203,7 @@ def capture_guided_samples(
 	inner_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8)
 	guide_label = gtk.Label()
 	guide_label.set_line_wrap(True)
+	guide_label.set_justify(gtk.Justification.CENTER)
 	inner_box.pack_start(guide_label, False, False, 0)
 
 	progress_label = gtk.Label()
@@ -295,9 +348,15 @@ def capture_guided_samples(
 			# if builtins.howdy_args.gui:
 			# 	say(line)
 			line = line[len("@guide ") :]
-			guide_label.set_markup(
-				S("<big><span foreground='#2AAAE5'><b>{}</b></span></big>").format(line)
+			# What follows a line break is a hint, shown below the prompt in the
+			# size of the sample counter
+			prompt, _, hint = line.partition("\n")
+			markup = S("<big><span foreground='#2AAAE5'><b>{}</b></span></big>").format(
+				prompt
 			)
+			if hint:
+				markup += f"\n<span foreground='#2AAAE5'>{hint}</span>"
+			guide_label.set_markup(markup)
 		say(S(line))
 
 	def worker():
@@ -370,26 +429,41 @@ def capture_guided_samples(
 			while not cancel.is_set() and clock() < settle_until:
 				get_frame()
 
-			deadline = clock() + step_seconds
-			got = 0
+			hint_at = clock() + hint_seconds
+			step = StepSamples(
+				samples,
+				np,
+				identical_threshold,
+				sudden_change_threshold,
+			)
+			hinted = None
+			rejected = {ALIKE: 0, DIFFERENT: 0}
 
+			# A frame that can not be used is replaced by another one, the user can
+			# always cancel
 			while (
 				not cancel.is_set()
-				and got < samples_per_step
+				and step.count() < samples_per_step
 				and len(samples) < max_samples
-				and clock() < deadline
 			):
+				# Every hint_seconds, what the frames since then ask for
+				if clock() >= hint_at:
+					hint = HINT_LESS if rejected[DIFFERENT] > rejected[ALIKE] else HINT
+					if hint != hinted:
+						events.put(("emit", guide_line(prompt + "\n" + hint)))
+						hinted = hint
+					rejected = {ALIKE: 0, DIFFERENT: 0}
+					hint_at = clock() + hint_seconds
+
 				frame, face_locations = get_frame()
 				if len(face_locations) != 1:
 					continue
 
-				descriptor = list(encode(frame, face_locations[0]))
-				if is_duplicate(descriptor, samples, np):
-					continue
-
-				samples.append(descriptor)
-				got += 1
-				events.put(("progress", len(samples), total))
+				offered = step.offer(list(encode(frame, face_locations[0])))
+				if offered == CHANGED:
+					events.put(("progress", len(samples), total))
+				else:
+					rejected[offered] += 1
 
 		if cancel.is_set():
 			return

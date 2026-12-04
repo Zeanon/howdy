@@ -39,9 +39,11 @@ export TZ=UTC
 rm -f "$T/models"/*.dat
 [ "$DAEMON_ONLY" = 1 ] || make_test_videos
 
+# The cameras are still pictures: for howdy add no frame counts as a duplicate
 write_config() {
 	"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$CONFIG_TEMPLATE" "$T/etc/config.ini" \
-		"video.device_path=$1" video.recording_plugin=ffmpeg video.device_format=mov
+		"video.device_path=$1" video.recording_plugin=ffmpeg video.device_format=mov \
+		face_authentication.identical_threshold=1000
 }
 write_config "$T/still.mp4"
 
@@ -489,11 +491,17 @@ expect "add asks until the name fits" "$(grep -c "$TOO_LONG" <<< "$output")" 2
 expect_contains "and goes on with that one" "$output" "Howdy could not find a camera device"
 write_config "$T/still.mp4"
 
+echo "--- which frames of an enrollment become samples"
+link "$T/enroll_rules_test" "$TEST_DIR/enroll_rules_test.cc"
+run "$T/enroll_rules_test"
+echo "$output"
+expect "the rules are checked" "$(grep -c '^PASS' <<< "$output")" 11
+
 if [ "$HAS_XVFB" = 1 ]; then
 	echo "--- enrollment dialog (xvfb)"
 	write_config "$T/single.mp4"
 	run xvfb-run -a "$T/enroll_test" "$T/genuine.dat"
-	expect_contains "samples are captured" "$output" "samples: "
+	expect_contains "every step has its two samples" "$output" "samples: 13"
 	expect_contains "the user is guided" "$output" "say: Turn your head slightly to the left"
 	distance="$(grep -oE 'distance: [0-9.e-]+' <<< "$output" | cut -d' ' -f2)"
 	expect "the first sample is the face" "$(awk "BEGIN { print (${distance:-9} < 0.4) ? \"close\" : \"far\" }")" close

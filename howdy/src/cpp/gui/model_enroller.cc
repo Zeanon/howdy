@@ -85,6 +85,8 @@ gboolean ModelEnroller::on_prepared(gpointer data) {
 		howdy::EnrollSettings settings{*job->backend, *job->camera, job->dark_threshold, [](const std::string&) {}, self->timing_};
 		settings.parent = job->parent;
 		settings.rotate = static_cast<int>(job->config->get_int("video", "rotate"));
+		settings.identical_threshold = job->config->get_float("face_authentication", "identical_threshold") / 100;
+		settings.sudden_change_threshold = job->config->get_float("face_authentication", "sudden_change_threshold") / 100;
 		samples = howdy::capture_guided_samples(settings);
 	} catch (const howdy::EnrollCancelled&) {
 		finish(Outcome::Cancelled);

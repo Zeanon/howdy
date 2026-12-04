@@ -254,6 +254,14 @@ async def _run(dialog=None):
 				dark_threshold=dark_threshold,
 				dialog=dialog,
 				rotate=config.getint("video", "rotate"),
+				identical_threshold=config.getfloat(
+					"face_authentication", "identical_threshold"
+				)
+				/ 100,
+				sudden_change_threshold=config.getfloat(
+					"face_authentication", "sudden_change_threshold"
+				)
+				/ 100,
 			)
 		except Exception as exc:
 			exit(exc)

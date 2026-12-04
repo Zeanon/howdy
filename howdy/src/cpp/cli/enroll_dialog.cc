@@ -18,6 +18,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "enroll_rules.hh"
 #include "rotation.hh"
 #include "util.hh"
 
@@ -33,13 +34,16 @@ constexpr std::array<const char*, 6> GUIDE_STEPS{
 	"Tilt your chin up a little",  "Tilt your chin down a little",		  "Look straight at the camera again",
 };
 
-// Per step: how many samples to keep. The time the user gets to move after
-// each prompt (frames are read and discarded so the capture never sees a
-// stale buffered frame) and to look for usable frames is in EnrollTiming.
+// Per step: how many samples to keep, a step goes on until it has them. The time
+// the user gets to move after each prompt (frames are read and discarded so the
+// capture never sees a stale buffered frame) and the one before the hint is in
+// EnrollTiming.
 constexpr std::size_t SAMPLES_PER_STEP = 2;
-// Descriptors closer than this (euclidean) add nothing to the matcher and are not stored
-constexpr double DUPLICATE_DISTANCE = 0.05;
-// Safety cap on samples per model (auth cost is one norm per stored vector)
+// Added to the prompt of a step that takes long: a head that is held still only gives duplicates
+constexpr const char* HINT = "Move your head a little";
+// The one if the frames are mostly too different
+constexpr const char* HINT_LESS = "Turn your head less";
+// Samples of a model (auth cost is one norm per stored vector)
 constexpr std::size_t MAX_SAMPLES = 1 + (GUIDE_STEPS.size() * SAMPLES_PER_STEP);
 // The first frames are used to find a face
 constexpr int FIRST_FACE_TRIES = 60;
@@ -113,20 +117,6 @@ struct Shared {
 
 double seconds_since(Clock::time_point start) {
 	return std::chrono::duration<double>(Clock::now() - start).count();
-}
-
-bool is_duplicate(const Encoding& descriptor, const std::vector<Encoding>& existing) {
-	for (const auto& other : existing) {
-		double sum = 0;
-		for (std::size_t i = 0; i < descriptor.size() && i < other.size(); ++i) {
-			const double d = descriptor[i] - other[i];
-			sum += d * d;
-		}
-		if (std::sqrt(sum) < DUPLICATE_DISTANCE) {
-			return true;
-		}
-	}
-	return false;
 }
 
 // Percentage of pixels in the darkest of 8 histogram bins, nullopt for an empty frame
@@ -310,7 +300,7 @@ class Worker {
 		shared_.post({Event::Kind::Progress, "", samples.size(), total});
 
 		for (const char* prompt : GUIDE_STEPS) {
-			if (stopped() || samples.size() >= MAX_SAMPLES) {
+			if (stopped()) {
 				break;
 			}
 
@@ -318,21 +308,35 @@ class Worker {
 			keep_alive_for(settings_.timing.settle);
 
 			const auto step_start = Clock::now();
-			std::size_t got = 0;
-			while (!stopped() && got < SAMPLES_PER_STEP && samples.size() < MAX_SAMPLES && seconds_since(step_start) < settings_.timing.step) {
+			StepSamples step(samples, settings_.identical_threshold, settings_.sudden_change_threshold);
+			// Every `hint` seconds of the step, what the frames since then ask for
+			double next_hint = settings_.timing.hint;
+			const char* hinted = nullptr;
+			int alike = 0;
+			int different = 0;
+			// A frame that can not be used is replaced by another one, the user can always cancel
+			while (!stopped() && step.count() < SAMPLES_PER_STEP) {
+				if (seconds_since(step_start) >= next_hint) {
+					const char* hint = different > alike ? HINT_LESS : HINT;
+					if (hint != hinted) {
+						shared_.post({Event::Kind::Guide, std::string(prompt) + "\n" + hint});
+						hinted = hint;
+					}
+					alike = 0;
+					different = 0;
+					next_hint = seconds_since(step_start) + settings_.timing.hint;
+				}
+
 				const Frame frame = get_frame();
 				if (frame.faces.size() != 1) {
 					continue;
 				}
 
-				Encoding descriptor = encode(frame, frame.faces[0]);
-				if (is_duplicate(descriptor, samples)) {
-					continue;
+				switch (step.offer(encode(frame, frame.faces[0]))) {
+					case Offered::Changed: shared_.post({Event::Kind::Progress, "", samples.size(), total}); break;
+					case Offered::Alike: ++alike; break;
+					case Offered::Different: ++different; break;
 				}
-
-				samples.push_back(std::move(descriptor));
-				++got;
-				shared_.post({Event::Kind::Progress, "", samples.size(), total});
 			}
 		}
 
@@ -420,13 +424,21 @@ gboolean draw_background(GtkWidget* widget, cairo_t* ctx, gpointer /*data*/) {
 	return FALSE;
 }
 
+// What follows a line break is a hint, shown below the text in the size of the sample counter
 void set_markup(GtkWidget* label, const std::string& text, bool big) {
-	gchar* escaped = g_markup_escape_text(text.c_str(), -1);
+	const auto line_end = text.find('\n');
+	gchar* escaped = g_markup_escape_text(text.substr(0, line_end).c_str(), -1);
 	gchar* markup =
 		g_strdup_printf(big ? "<big><span foreground='%s'><b>%s</b></span></big>" : "<span foreground='%s'><b>%s</b></span>", HIGHLIGHT_MARKUP, escaped);
-	gtk_label_set_markup(GTK_LABEL(label), markup);
+	std::string shown = markup;
 	g_free(markup);
 	g_free(escaped);
+	if (line_end != std::string::npos) {
+		gchar* hint = g_markup_printf_escaped("\n<span foreground='%s'>%s</span>", HIGHLIGHT_MARKUP, text.substr(line_end + 1).c_str());
+		shown += hint;
+		g_free(hint);
+	}
+	gtk_label_set_markup(GTK_LABEL(label), shown.c_str());
 }
 
 void on_cancel(GtkWidget* /*button*/, gpointer data) {
@@ -529,6 +541,7 @@ void build_dialog(Dialog& dialog) {
 	GtkWidget* inner_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	dialog.guide_label = gtk_label_new(nullptr);
 	gtk_label_set_line_wrap(GTK_LABEL(dialog.guide_label), TRUE);
+	gtk_label_set_justify(GTK_LABEL(dialog.guide_label), GTK_JUSTIFY_CENTER);
 	gtk_box_pack_start(GTK_BOX(inner_box), dialog.guide_label, FALSE, FALSE, 0);
 
 	dialog.progress_label = gtk_label_new(nullptr);

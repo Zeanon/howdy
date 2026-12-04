@@ -25,8 +25,8 @@ struct EnrollTiming {
 	double init_wait = 2;
 	// Time to move after each prompt, the frames of it are discarded
 	double settle = 2.8;
-	// Time per step to find frames that can be used
-	double step = 6.0;
+	// After this time a step that still lacks samples tells the user to move
+	double hint = 6.0;
 	// Time to look at the result
 	double end_wait = 1;
 };
@@ -44,6 +44,11 @@ struct EnrollSettings {
 	// [video] rotate: only the fixed modes 3 and 4 are applied, so the model is
 	// built from the same upright image that is used for authentication
 	int rotate = 0;
+	// [face_authentication], as fractions: a sample that is at least this similar to one of its step is not
+	// stored, nor is one that is less similar than sudden_change_threshold to the one of its step, see
+	// enroll_rules.hh
+	double identical_threshold = 0.9975;
+	double sudden_change_threshold = 0.9;
 };
 
 // Guided multi-sample face capture used by `howdy add`.
