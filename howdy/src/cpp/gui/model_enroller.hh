@@ -50,9 +50,14 @@ class ModelEnroller {
 	// Capture and save a model with the label. The dialog belongs to the parent
 	// window. Loading the models takes a while and does not block the user
 	// interface, `ready` is called when it is done and the dialog is about to be
-	// shown. `done` is called when everything is over, in the main loop and not
+	// shown: it returns the window of show_enroll_notice() for the dialog to go on
+	// in, or null. `done` is called when everything is over, in the main loop and not
 	// from within this function.
-	void enroll(GtkWindow* parent, const std::string& label, Done done, std::function<void()> ready = {});
+	void enroll(GtkWindow* parent, const std::string& label, Done done, std::function<GtkWidget*()> ready = {});
+
+	// While it loads: `done` is called with Cancelled at once, and what is loaded is thrown away. Nothing
+	// once the capture runs, its dialog has a button of its own.
+	void cancel();
 
   private:
 	struct Job;
@@ -61,6 +66,8 @@ class ModelEnroller {
 	ManagementClient& client_;
 	std::string user_;
 	howdy::EnrollTiming timing_;
+	// The job whose face recognition is being loaded
+	Job* loading_ = nullptr;
 	// Work in the background must not touch a destroyed enroller
 	std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

@@ -47,10 +47,16 @@ no_dialog() {
 # theme: try until the dialog reacts. Clicks that miss the button do nothing.
 click_cancel() {
 	local y
-	for y in 570 560 580 550 590 540 600 530 520 510 500 490 480 470; do
-		kill -0 "$pid" 2> /dev/null || break
-		xdotool mousemove --window "$dialog" 250 "$y" click 1
-		sleep 0.1
+	# A click while the window is not drawn yet is lost: try again. While the window GUI loads, the
+	# button ends the loading
+	for _ in $(seq 20); do
+		for y in 570 560 580 550 590 540 600 530 520 510 500 490 480 470; do
+			kill -0 "$pid" 2> /dev/null || return 0
+			dialog="$(find_dialog)" || return 0
+			xdotool mousemove --window "$dialog" 250 "$y" click 1 2> /dev/null || break
+			sleep 0.1
+		done
+		sleep 0.5
 	done
 }
 

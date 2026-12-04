@@ -124,6 +124,8 @@ class MainWindow {
 	// What a right click on a model offers. A popover, a menu would grab the pointer and
 	// swallow the click on the close button of the window.
 	GtkWidget* model_popover_ = nullptr;
+	// While the face recognition is loaded for a new model
+	GtkWidget* adding_notice_ = nullptr;
 	std::unique_ptr<VideoPreview> video_;
 	ManagementClient client_;
 	std::string user_ = session_user_name();

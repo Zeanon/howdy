@@ -35,6 +35,7 @@ def run_in_background(argv, on_line, on_done):
 	on_line(line) gets its output, on_done(status, output) is called when it has
 	ended, both in the UI thread. Returns a function that ends the command"""
 	processes = []
+	stopped = threading.Event()
 
 	def work():
 		lines = []
@@ -43,6 +44,9 @@ def run_in_background(argv, on_line, on_done):
 				argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
 			) as process:
 				processes.append(process)
+				# Stopped before it had started
+				if stopped.is_set():
+					process.terminate()
 				for raw in process.stdout:
 					lines.append(raw.decode("utf-8", "replace"))
 					glib.idle_add(lambda line=lines[-1]: on_line(line) and False)
@@ -55,6 +59,7 @@ def run_in_background(argv, on_line, on_done):
 	threading.Thread(target=work, daemon=True).start()
 
 	def stop():
+		stopped.set()
 		for process in processes:
 			process.terminate()
 
@@ -72,6 +77,9 @@ class OnboardingWindow(gtk.Window):
 		self.builder.connect_signals(self)
 		# Ends `howdy add` while it runs
 		self.stop_add = None
+		# The delay before it starts
+		self.start_add = None
+		self.add_cancelled = False
 
 		self.window = self.builder.get_object("onboardingwindow")
 		self.slidecontainer = self.builder.get_object("slidecontainer")
@@ -448,19 +456,38 @@ class OnboardingWindow(gtk.Window):
 		self.dialog = gtk.MessageDialog(transient_for=self, modal=True)
 		self.dialog.set_title(S("Creating Model"))
 		self.dialog.props.text = S("Please look directly into the camera")
-		# It goes away when the model is there, not by Escape
+		# Cancel and Escape. The dialog goes away when the scan has ended
+		self.add_cancelled = False
+		self.dialog.add_button("Cancel", gtk.ResponseType.CANCEL)
+		self.dialog.connect("response", self.on_scan_cancel)
 		self.dialog.connect("delete-event", lambda *_: True)
 		self.dialog.show_all()
 
 		# Wait a bit to allow the user to read the dialog
-		glib.timeout_add(600, self.run_add)
+		self.start_add = glib.timeout_add(600, self.run_add)
+
+	def on_scan_cancel(self, dialog, response):
+		self.add_cancelled = True
+		if self.start_add is not None:
+			glib.source_remove(self.start_add)
+			self.start_add = None
+			dialog.destroy()
+			self.builder.get_object("scanbutton").set_sensitive(True)
+		elif self.stop_add is not None:
+			dialog.set_response_sensitive(gtk.ResponseType.CANCEL, False)
+			self.stop_add()
 
 	def run_add(self):
+		self.start_add = None
+
 		def added(status, output):
 			self.stop_add = None
 			self.dialog.destroy()
 
-			if status == enroll_helper.EXIT_CANCELLED:
+			# A scan that was cancelled can still have saved its model
+			if status == enroll_helper.EXIT_CANCELLED or (
+				self.add_cancelled and status != 0
+			):
 				# The scan can be started again
 				self.builder.get_object("scanbutton").set_sensitive(True)
 				return

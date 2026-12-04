@@ -502,9 +502,41 @@ gboolean update_ui(gpointer data) {
 	return G_SOURCE_CONTINUE;
 }
 
-void build_dialog(Dialog& dialog) {
+// What Cancel and Escape do on the notice, kept with its window
+constexpr const char* NOTICE_CANCEL = "howdy-notice-cancel";
+
+void cancel_notice(GtkWidget* window) {
+	const auto* cancel = static_cast<std::function<void()>*>(g_object_get_data(G_OBJECT(window), NOTICE_CANCEL));
+	if (cancel != nullptr && *cancel) {
+		// A copy: the call may destroy the window, and the function with it
+		const std::function<void()> call = *cancel;
+		call();
+	}
+}
+
+void on_notice_cancel(GtkWidget* /*button*/, gpointer window) {
+	cancel_notice(static_cast<GtkWidget*>(window));
+}
+
+gboolean on_notice_delete(GtkWidget* window, GdkEvent* /*event*/, gpointer /*data*/) {
+	cancel_notice(window);
+	return TRUE;
+}
+
+// The button below the content, at the same place on the notice and the capture
+GtkWidget* add_cancel_button(GtkWidget* box, GCallback clicked, gpointer data) {
+	GtkWidget* button = gtk_button_new_with_label("Cancel");
+	gtk_widget_set_hexpand(button, FALSE);
+	g_signal_connect(button, "clicked", clicked, data);
+	GtkWidget* button_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_box_pack_start(GTK_BOX(button_box), button, TRUE, TRUE, 75);
+	gtk_box_pack_end(GTK_BOX(box), button_box, FALSE, FALSE, 20);
+	return button;
+}
+
+// The window of the enrollment without its content: without decorations, at the top of the screen
+GtkWidget* create_window(GtkWindow* parent) {
 	GtkWidget* window = gtk_dialog_new();
-	dialog.window = window;
 	gtk_window_set_title(GTK_WINDOW(window), "Howdy – Create Model");
 	g_signal_connect(window, "draw", G_CALLBACK(draw_background), nullptr);
 
@@ -536,6 +568,25 @@ void build_dialog(Dialog& dialog) {
 		gtk_window_move(GTK_WINDOW(window), geometry.x + ((geometry.width - DIALOG_WIDTH) / 2), geometry.y);
 	}
 
+	// Belong to the window that asked for the dialog
+	if (parent != nullptr) {
+		gtk_window_set_transient_for(GTK_WINDOW(window), parent);
+	}
+	return window;
+}
+
+void build_dialog(Dialog& dialog) {
+	GtkWidget* window = dialog.settings->notice;
+	if (window == nullptr) {
+		window = create_window(dialog.settings->parent);
+	} else {
+		// Take over the window of the notice, without what it shows
+		g_signal_handlers_disconnect_by_func(window, reinterpret_cast<gpointer>(on_notice_delete), nullptr);
+		gtk_container_foreach(
+			GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(window))), [](GtkWidget* child, gpointer) { gtk_widget_destroy(child); }, nullptr);
+	}
+	dialog.window = window;
+
 	GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 
 	GtkWidget* inner_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -553,24 +604,42 @@ void build_dialog(Dialog& dialog) {
 	gtk_widget_set_hexpand(dialog.image, TRUE);
 	gtk_box_pack_start(GTK_BOX(box), dialog.image, TRUE, TRUE, 0);
 
-	GtkWidget* abort_button = gtk_button_new_with_label("Cancel");
-	gtk_widget_set_hexpand(abort_button, FALSE);
-	g_signal_connect(abort_button, "clicked", G_CALLBACK(on_cancel), &dialog);
-	GtkWidget* button_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(button_box), abort_button, TRUE, TRUE, 75);
-	gtk_box_pack_start(GTK_BOX(box), button_box, FALSE, FALSE, 20);
+	add_cancel_button(box, G_CALLBACK(on_cancel), &dialog);
 
 	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(window))), box);
 	g_signal_connect(window, "response", G_CALLBACK(on_response), &dialog);
 	g_signal_connect(window, "delete-event", G_CALLBACK(on_delete), &dialog);
-
-	// Belong to the window that asked for the dialog
-	if (dialog.settings->parent != nullptr) {
-		gtk_window_set_transient_for(GTK_WINDOW(window), dialog.settings->parent);
-	}
 }
 
 } // namespace
+
+GtkWidget* show_enroll_notice(GtkWindow* parent, std::function<void()> cancel) {
+	GtkWidget* window = create_window(parent);
+	g_object_set_data_full(
+		G_OBJECT(window), NOTICE_CANCEL, new std::function<void()>(std::move(cancel)), // NOLINT(cppcoreguidelines-owning-memory)
+		[](gpointer data) { delete static_cast<std::function<void()>*>(data); });	   // NOLINT(cppcoreguidelines-owning-memory)
+	g_signal_connect(window, "delete-event", G_CALLBACK(on_notice_delete), nullptr);
+
+	GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_widget_set_vexpand(box, TRUE);
+
+	GtkWidget* info = gtk_label_new(S("Keep your face inside the camera view and follow the prompts.\nThis takes about a minute."));
+	gtk_label_set_xalign(GTK_LABEL(info), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(info), TRUE);
+	gtk_label_set_max_width_chars(GTK_LABEL(info), 48);
+	gtk_widget_set_margin_start(info, 20);
+	gtk_widget_set_margin_end(info, 20);
+	gtk_box_pack_start(GTK_BOX(box), info, FALSE, FALSE, 20);
+
+	GtkWidget* heading = gtk_label_new(nullptr);
+	set_markup(heading, S("Please look straight into the camera"), true);
+	gtk_box_pack_start(GTK_BOX(box), heading, FALSE, FALSE, 25);
+	add_cancel_button(box, G_CALLBACK(on_notice_cancel), window);
+
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(window))), box);
+	gtk_widget_show_all(window);
+	return window;
+}
 
 std::vector<Encoding> capture_guided_samples(const EnrollSettings& settings) {
 	Shared shared;

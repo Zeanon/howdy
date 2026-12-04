@@ -49,7 +49,14 @@ struct EnrollSettings {
 	// enroll_rules.hh
 	double identical_threshold = 0.9975;
 	double sudden_change_threshold = 0.9;
+	// The window of show_enroll_notice(), the capture goes on in it and destroys it. A new one if null.
+	GtkWidget* notice = nullptr;
 };
+
+// Shows the window of the capture with what is about to happen, for while the face recognition is loaded
+// and the camera is opened. The capture takes it over with EnrollSettings::notice, otherwise the caller
+// destroys it. `cancel` is called by its Cancel button and Escape, and may destroy it.
+GtkWidget* show_enroll_notice(GtkWindow* parent, std::function<void()> cancel);
 
 // Guided multi-sample face capture used by `howdy add`.
 //

@@ -549,7 +549,10 @@ void Onboarding::on_scan_button(GtkButton* button, gpointer data) {
 void Onboarding::create_model() {
 	// Shown while the face recognition is loaded, which takes a moment
 	creating_dialog_ =
-		gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_OTHER, GTK_BUTTONS_NONE, "%s", S("Please look directly into the camera"));
+		gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_OTHER, GTK_BUTTONS_CANCEL, "%s", S("Please look directly into the camera"));
+	// Cancel and Escape, while the face recognition is loaded
+	g_signal_connect(
+		creating_dialog_, "response", G_CALLBACK(+[](GtkDialog*, gint, gpointer data) { static_cast<Onboarding*>(data)->enroller_.cancel(); }), this);
 	gtk_window_set_title(GTK_WINDOW(creating_dialog_), S("Creating Model"));
 	gtk_widget_show_all(creating_dialog_);
 
@@ -579,10 +582,11 @@ void Onboarding::create_model() {
 				case ModelEnroller::Outcome::Failed: show_error(S("Can't save face model"), trim(result.error)); break;
 			}
 		},
-		[alive, close_notice] {
+		[alive, close_notice]() -> GtkWidget* {
 			if (*alive) {
 				close_notice();
 			}
+			return nullptr;
 		});
 }
 

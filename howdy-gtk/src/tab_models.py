@@ -89,6 +89,7 @@ def on_model_add(self, button):
 
 	if response == gtk.ResponseType.OK:
 		dialog = enroll_helper.create_enroll_dialog(parent=self.window)
+		cancelled = enroll_helper.watch_cancel(dialog)
 
 		content = dialog.get_content_area()
 		box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8)
@@ -96,6 +97,7 @@ def on_model_add(self, button):
 		box.set_margin_bottom(20)
 		box.set_margin_start(20)
 		box.set_margin_end(20)
+		box.set_vexpand(True)
 
 		content.add(box)
 
@@ -126,6 +128,15 @@ def on_model_add(self, button):
 		progress_label.get_style_context().add_class("dim-label")
 		box.pack_start(progress_label, False, False, 0)
 
+		# At the same place as the one of the capture, which replaces all of this
+		cancel_button = gtk.Button(label="Cancel")
+		cancel_button.connect(
+			"clicked", lambda _: dialog.response(gtk.ResponseType.CANCEL)
+		)
+		button_box = gtk.Box(orientation=gtk.Orientation.HORIZONTAL)
+		button_box.pack_start(cancel_button, True, True, 75)
+		box.pack_end(button_box, False, False, 0)
+
 		dialog.show_all()
 
 		# Wait a bit to allow the user to read the dialog
@@ -135,6 +146,7 @@ def on_model_add(self, button):
 				self,
 				dialog,
 				entered_name,
+				cancelled,
 			),
 		)
 
@@ -143,17 +155,16 @@ def execute_add(
 	self,
 	dialog,
 	entered_name,
+	cancelled,
 ):
-	"""Run `howdy add` on a worker thread; the dialog shows
-	the live guidance.
-	"""
+	"""Run `howdy add`, the dialog shows the live guidance."""
 
 	builtins.howdy_args = Args(
 		y=True, gui=True, plain=True, user=self.active_user, arguments=[entered_name]
 	)
 
 	try:
-		add.run(dialog)
+		add.run(dialog, cancelled)
 	except Exception as exc:
 		on_error(S("Error while adding model:"), exc, self.window)
 	finally:

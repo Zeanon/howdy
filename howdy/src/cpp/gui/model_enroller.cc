@@ -3,6 +3,7 @@
 #include <ctime>
 #include <filesystem>
 #include <thread>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -21,7 +22,7 @@ struct ModelEnroller::Job {
 	GtkWindow* parent;
 	std::string label;
 	Done done;
-	std::function<void()> ready;
+	std::function<GtkWidget*()> ready;
 
 	// The video capture keeps a reference to the config
 	std::unique_ptr<howdy::Config> config;
@@ -29,6 +30,8 @@ struct ModelEnroller::Job {
 	std::unique_ptr<howdy::VideoCapture> camera;
 	double dark_threshold = 60;
 	std::string error;
+	// Only used by the main loop, as `done` is
+	bool cancelled = false;
 };
 
 ModelEnroller::ModelEnroller(ManagementClient& client, std::string user) : client_(client), user_(std::move(user)) {
@@ -38,9 +41,10 @@ ModelEnroller::~ModelEnroller() {
 	*alive_ = false;
 }
 
-void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done done, std::function<void()> ready) {
+void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done done, std::function<GtkWidget*()> ready) {
 	auto* job = new Job{this, alive_, parent, label, std::move(done), std::move(ready), {}, {}, {}, 60, ""}; // NOLINT(cppcoreguidelines-owning-memory)
 	const std::string user = user_;
+	loading_ = job;
 
 	// Loading the models and opening the camera takes seconds
 	std::thread([job, user] {
@@ -56,12 +60,24 @@ void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done don
 	}).detach();
 }
 
+void ModelEnroller::cancel() {
+	Job* job = std::exchange(loading_, nullptr);
+	if (job == nullptr) {
+		return;
+	}
+	// The thread goes on with the job, on_prepared() throws it away
+	job->cancelled = true;
+	const Done done = std::move(job->done);
+	done(Result{Outcome::Cancelled, ""});
+}
+
 gboolean ModelEnroller::on_prepared(gpointer data) {
 	std::unique_ptr<Job> job(static_cast<Job*>(data));
-	if (!*job->alive) {
+	if (!*job->alive || job->cancelled) {
 		return G_SOURCE_REMOVE;
 	}
 	ModelEnroller* self = job->enroller;
+	self->loading_ = nullptr;
 
 	const auto finish = [&job](ModelEnroller::Outcome outcome, const std::string& error = "") {
 		Result result;
@@ -75,10 +91,6 @@ gboolean ModelEnroller::on_prepared(gpointer data) {
 		return G_SOURCE_REMOVE;
 	}
 
-	if (job->ready) {
-		job->ready();
-	}
-
 	// The dialog runs its own main loop and returns when it is over
 	std::vector<howdy::Encoding> samples;
 	try {
@@ -87,6 +99,10 @@ gboolean ModelEnroller::on_prepared(gpointer data) {
 		settings.rotate = static_cast<int>(job->config->get_int("video", "rotate"));
 		settings.identical_threshold = job->config->get_float("face_authentication", "identical_threshold") / 100;
 		settings.sudden_change_threshold = job->config->get_float("face_authentication", "sudden_change_threshold") / 100;
+		// Last: from here on the capture looks after the window
+		if (job->ready) {
+			settings.notice = job->ready();
+		}
 		samples = howdy::capture_guided_samples(settings);
 	} catch (const howdy::EnrollCancelled&) {
 		finish(Outcome::Cancelled);

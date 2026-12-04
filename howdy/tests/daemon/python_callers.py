@@ -2551,6 +2551,75 @@ for name, capture, want in (
 	check(f"howdy add, {name}: exit status and release", (code, released), want)
 
 
+print("--- what takes long in the window GUI can be cancelled")
+helper = add.enroll_helper
+
+
+def cancellable(work, cancelled, pump=lambda: None):
+	discarded = []
+	try:
+		result = helper.run_cancellable(work, cancelled, pump, discarded.append)
+	except BaseException as exc:
+		result = type(exc).__name__
+	return result, discarded
+
+
+check(
+	"the result of the work is returned",
+	cancellable(lambda: 5, threading.Event()),
+	(5, []),
+)
+
+
+def failing():
+	sys.exit(1)
+
+
+check(
+	"what it raises reaches the caller",
+	cancellable(failing, threading.Event()),
+	("SystemExit", []),
+)
+
+click, finish, made = threading.Event(), threading.Event(), threading.Event()
+
+
+def slow():
+	finish.wait(10)
+	return "camera"
+
+
+discarded = []
+try:
+	helper.run_cancellable(
+		slow, click, click.set, lambda value: (discarded.append(value), made.set())
+	)
+	result = "returned"
+except helper.EnrollCancelled:
+	result = "cancelled"
+check("Cancel does not wait for the work", (result, discarded), ("cancelled", []))
+finish.set()
+made.wait(10)
+check("what it makes later is discarded", discarded, ["camera"])
+
+done_first = threading.Event()
+check(
+	"a click as the work ends discards the result",
+	cancellable(
+		lambda: "camera", done_first, lambda: (time.sleep(0.2), done_first.set())
+	),
+	("EnrollCancelled", ["camera"]),
+)
+
+started = []
+done_first.set()
+check(
+	"nothing starts after Cancel",
+	(cancellable(lambda: started.append(True), done_first)[0], started),
+	("EnrollCancelled", []),
+)
+
+
 def closed_input(prompt=""):
 	raise EOFError
 

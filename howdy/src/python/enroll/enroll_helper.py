@@ -1,3 +1,5 @@
+import threading
+
 # The exit status of `howdy add` when the user has cancelled, as the C++ program has it
 EXIT_CANCELLED = 3
 
@@ -6,6 +8,63 @@ class EnrollCancelled(Exception):
 	# Exception raised when enrollment was manually cancelled
 	def __init__(self, *args: object):
 		super().__init__(args)
+
+
+def watch_cancel(dialog):
+	"""An event that Cancel and Escape set. The dialog stays, the caller destroys it."""
+	cancelled = threading.Event()
+	dialog.connect("response", lambda *_: cancelled.set())
+	dialog.connect("delete-event", lambda *_: True)
+	return cancelled
+
+
+def pump_gtk():
+	"""Handle what the windows are waiting for"""
+	from gi.repository import Gtk as gtk
+
+	while gtk.events_pending():
+		gtk.main_iteration_do(False)
+
+
+def run_cancellable(work, cancelled, pump, discard=lambda value: None):
+	"""Run `work()` on a thread and call `pump()` until it is done: for what takes
+	long in a program whose windows have to keep answering. Raises EnrollCancelled
+	as soon as `cancelled` is set; what the thread still makes goes to `discard`."""
+	lock = threading.Lock()
+	done = threading.Event()
+	outcome = {}
+
+	def run():
+		try:
+			value, error = work(), None
+		# Also SystemExit and the like, they belong to the caller
+		except BaseException as exc:
+			value, error = None, exc
+		with lock:
+			if "abandoned" not in outcome:
+				outcome["result"] = (value, error)
+				done.set()
+				return
+		if error is None:
+			discard(value)
+
+	if not cancelled.is_set():
+		threading.Thread(target=run, daemon=True).start()
+		while not done.wait(0.02) and not cancelled.is_set():
+			pump()
+		# A click that came in at the end
+		pump()
+	if cancelled.is_set():
+		with lock:
+			outcome["abandoned"] = True
+			result = outcome.get("result")
+		if result is not None and result[1] is None:
+			discard(result[0])
+		raise EnrollCancelled()
+	value, error = outcome["result"]
+	if error is not None:
+		raise error
+	return value
 
 
 def create_enroll_dialog(parent):

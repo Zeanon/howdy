@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <stdexcept>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -135,6 +136,9 @@ MainWindow::MainWindow(const std::string& glade_path) {
 MainWindow::~MainWindow() {
 	*alive_ = false;
 	video_.reset();
+	if (adding_notice_ != nullptr) {
+		gtk_widget_destroy(adding_notice_);
+	}
 	if (window_ != nullptr && GTK_IS_WIDGET(window_)) { // NOLINT(bugprone-assignment-in-if-condition)
 		g_signal_handlers_disconnect_by_data(window_, this);
 		gtk_widget_destroy(window_);
@@ -147,6 +151,10 @@ void MainWindow::on_destroy(GtkWidget* /*widget*/, gpointer data) {
 	auto* self = static_cast<MainWindow*>(data);
 	*self->alive_ = false;
 	self->video_.reset();
+	if (self->adding_notice_ != nullptr) {
+		gtk_widget_destroy(self->adding_notice_);
+		self->adding_notice_ = nullptr;
+	}
 	self->window_ = nullptr;
 	gtk_main_quit();
 }
@@ -529,19 +537,38 @@ void MainWindow::add_model(const std::string& name, std::function<void()> done) 
 	}
 
 	set_busy(true);
+	// Shown while the face recognition is loaded, which takes a moment
 	const auto alive = alive_;
-	enroller_.enroll(GTK_WINDOW(window_), label, [this, alive, done = std::move(done)](const ModelEnroller::Result& result) {
-		if (!*alive) {
-			return;
+	adding_notice_ = howdy::show_enroll_notice(GTK_WINDOW(window_), [this, alive] {
+		if (*alive) {
+			enroller_.cancel();
 		}
-		set_busy(false);
-
-		// The user closed the dialog, there is nothing to report
-		if (result.outcome == ModelEnroller::Outcome::Failed) {
-			error(S("Error while adding model:"), trim(result.error));
-		}
-		reload_models(done);
 	});
+
+	const auto close_notice = [this] {
+		if (adding_notice_ != nullptr) {
+			gtk_widget_destroy(adding_notice_);
+			adding_notice_ = nullptr;
+		}
+	};
+
+	enroller_.enroll(
+		GTK_WINDOW(window_), label,
+		[this, alive, close_notice, done = std::move(done)](const ModelEnroller::Result& result) {
+			if (!*alive) {
+				return;
+			}
+			close_notice();
+			set_busy(false);
+
+			// The user closed the dialog, there is nothing to report
+			if (result.outcome == ModelEnroller::Outcome::Failed) {
+				error(S("Error while adding model:"), trim(result.error));
+			}
+			reload_models(done);
+		},
+		// The capture goes on in the window of the notice
+		[this, alive]() -> GtkWidget* { return *alive ? std::exchange(adding_notice_, nullptr) : nullptr; });
 }
 
 void MainWindow::delete_model(std::int64_t id, const std::string& expected_label, std::int64_t expected_time, std::function<void()> done) {

@@ -71,11 +71,95 @@ async def send_model(bus, model):
 		raise RuntimeError("Failed to add face model")
 
 
-def run(dialog=None):
-	asyncio.run(_run(dialog=dialog))
+def load_models(use_cnn, use_openvino, openvino_device, user):
+	"""The face detector, the face encoder and, for dlib, the pose predictor"""
+	pose_predictor = None
+
+	if use_openvino:
+		try:
+			from .. import openvino_face  # type: ignore
+
+			try:
+				face_detector = openvino_face.FaceDetector(
+					device=openvino_device,
+					user=user,
+				)
+				face_encoder = openvino_face.FaceEncoder(
+					device=openvino_device, user=user
+				)
+				if not builtins.howdy_args.plain:
+					say(
+						f"Using OpenVINO {openvino_device} for face detection and encoding"
+					)
+			except openvino_face.OpenVINOException as exc:
+				reason = f"OpenVINO init failed: '{exc.message}'"
+				reason += S(
+					"OpenVINO data files have not been downloaded, please run the following commands:"
+				)
+				reason += "\tcd " + paths_factory.openvino_data_dir_path()
+				reason += "\tsudo ./install.sh"
+				exit(reason)
+		except Exception as exc:
+			exit(f"OpenVINO not available ({exc})")
+	else:
+		# Try to import dlib and give a nice error if we can't
+		# Add should be the first point where import issues show up
+		try:
+			import dlib
+		except ImportError as err:
+			reason = str(err)
+			reason += S("\nCan't import the dlib module, check the output of")
+			reason += "\npip3 show dlib"
+			exit(reason)
+
+		def error_message(reason):
+			reason += S(
+				"DLIB data files have not been downloaded, please run the following commands:"
+			)
+			reason += "\tcd " + paths_factory.dlib_data_dir_path()
+			reason += "\tsudo ./install.sh"
+			exit(reason)
+
+		if use_cnn:
+			if not os.path.isfile(paths_factory.mmod_human_face_detector_path()):
+				error_message(S("DLib Face-Detector model does not exist\n"))
+			face_detector = dlib.cnn_face_detection_model_v1(
+				paths_factory.mmod_human_face_detector_path()
+			)
+		else:
+			face_detector = dlib.get_frontal_face_detector()
+
+		if not os.path.isfile(paths_factory.shape_predictor_5_face_landmarks_path()):
+			error_message(S("DLib Landmark-Model model does not exist\n"))
+		pose_predictor = dlib.shape_predictor(
+			paths_factory.shape_predictor_5_face_landmarks_path()
+		)
+
+		if not os.path.isfile(
+			paths_factory.dlib_face_recognition_resnet_model_v1_path()
+		):
+			error_message(S("DLib Face-Encoder model does not exist\n"))
+		face_encoder = dlib.face_recognition_model_v1(
+			paths_factory.dlib_face_recognition_resnet_model_v1_path()
+		)
+
+	return face_detector, face_encoder, pose_predictor
 
 
-async def _run(dialog=None):
+def run(dialog=None, cancelled=None):
+	asyncio.run(_run(dialog=dialog, cancelled=cancelled))
+
+
+async def _run(dialog=None, cancelled=None):
+	def while_loading(work, discard=lambda value: None):
+		# The window GUI runs this in its main loop and gives the event of its Cancel
+		# button: the window has to keep answering while this takes long
+		if cancelled is None:
+			return work()
+		return enroll_helper.run_cancellable(
+			work, cancelled, enroll_helper.pump_gtk, discard
+		)
+
 	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
 	try:
 		user = builtins.howdy_args.user
@@ -95,77 +179,9 @@ async def _run(dialog=None):
 			get_non_empty(config, "video", "openvino_device").upper().strip('"')
 		)
 
-		pose_predictor = None
-
-		if use_openvino:
-			try:
-				from .. import openvino_face  # type: ignore
-
-				try:
-					face_detector = openvino_face.FaceDetector(
-						device=openvino_device,
-						user=user,
-					)
-					face_encoder = openvino_face.FaceEncoder(
-						device=openvino_device, user=user
-					)
-					if not builtins.howdy_args.plain:
-						say(
-							f"Using OpenVINO {openvino_device} for face detection and encoding"
-						)
-				except openvino_face.OpenVINOException as exc:
-					reason = f"OpenVINO init failed: '{exc.message}'"
-					reason += S(
-						"OpenVINO data files have not been downloaded, please run the following commands:"
-					)
-					reason += "\tcd " + paths_factory.openvino_data_dir_path()
-					reason += "\tsudo ./install.sh"
-					exit(reason)
-			except Exception as exc:
-				exit(f"OpenVINO not available ({exc})")
-		else:
-			# Try to import dlib and give a nice error if we can't
-			# Add should be the first point where import issues show up
-			try:
-				import dlib
-			except ImportError as err:
-				reason = str(err)
-				reason += S("\nCan't import the dlib module, check the output of")
-				reason += "\npip3 show dlib"
-				exit(reason)
-
-			def error_message(reason):
-				reason += S(
-					"DLIB data files have not been downloaded, please run the following commands:"
-				)
-				reason += "\tcd " + paths_factory.dlib_data_dir_path()
-				reason += "\tsudo ./install.sh"
-				exit(reason)
-
-			if use_cnn:
-				if not os.path.isfile(paths_factory.mmod_human_face_detector_path()):
-					error_message(S("DLib Face-Detector model does not exist\n"))
-				face_detector = dlib.cnn_face_detection_model_v1(
-					paths_factory.mmod_human_face_detector_path()
-				)
-			else:
-				face_detector = dlib.get_frontal_face_detector()
-
-			if not os.path.isfile(
-				paths_factory.shape_predictor_5_face_landmarks_path()
-			):
-				error_message(S("DLib Landmark-Model model does not exist\n"))
-			pose_predictor = dlib.shape_predictor(
-				paths_factory.shape_predictor_5_face_landmarks_path()
-			)
-
-			if not os.path.isfile(
-				paths_factory.dlib_face_recognition_resnet_model_v1_path()
-			):
-				error_message(S("DLib Face-Encoder model does not exist\n"))
-			face_encoder = dlib.face_recognition_model_v1(
-				paths_factory.dlib_face_recognition_resnet_model_v1_path()
-			)
+		face_detector, face_encoder, pose_predictor = while_loading(
+			lambda: load_models(use_cnn, use_openvino, openvino_device, user)
+		)
 
 		try:
 			encodings = await list_models(bus)
@@ -233,7 +249,9 @@ async def _run(dialog=None):
 
 		# Set up video_capture
 		try:
-			video_capture = VideoCapture(config)
+			video_capture = while_loading(
+				lambda: VideoCapture(config), lambda camera: camera.release()
+			)
 		except NoDeviceException as exc:
 			exit(exc.message)
 
