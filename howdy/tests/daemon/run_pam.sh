@@ -310,6 +310,23 @@ expect "a daemon that is restarted during the request: the face authenticates" "
 expect "and it took the time of the restart" "$([ $((SECONDS - started)) -ge 2 ] && echo yes || echo no)" yes
 cp "$T/impostor.dat" "$MODEL"
 
+# Lost during a scan that has run for longer than the module waits for a daemon (20 s), as when the computer
+# goes to sleep late: the time counts from the loss, the request is made again
+echo "auth required $PAM_DIR/pam_howdy.so face-auth:timeout=40" > "$CONFDIR/howdy-test"
+run_pam_in_background
+sleep 23
+stop_daemon
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+start_background "$T/daemon"
+DAEMON_PID=$BACKGROUND_PID
+wait "$pam_pid"
+OUT=$(cat "$T/pam_background.out")
+expect "lost after a long scan: the face authenticates" "$(result_of)" 0
+echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+
 echo "--- the daemon starts late"
 # A daemon that is still starting (after a restart) does not say yet whether the user has a face
 # model. The method that has not answered after a second is not announced, a user without a model would
@@ -857,6 +874,8 @@ expect "no camera and no finger: a failed attempt" "$(result_of)" 7
 cp "$T/config.ini.saved" "$T/etc/config.ini"
 sleep 2
 echo "--- the application ends the authentication"
+PAM_TEST_CANCEL_STALE=1 with_options
+expect "what is in the descriptor at the start does not end it" "$(result_of)" 0
 # A lock screen whose user has pressed Escape writes to HOWDY_CANCEL_FD: face and finger end at once
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"

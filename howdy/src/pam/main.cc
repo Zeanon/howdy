@@ -224,6 +224,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 * @return					Returns a PAM return code
 	 */
 	int run(pam_handle_t* pamh, int flags, int argc, const char** argv, bool ask_auth_tok) { // NOLINT(readability-function-cognitive-complexity)
+		// First of all, what is written from now on is meant for this authentication
+		discard_old_cancel(pamh);
 
 		const auto config_content = read_settled_config(CONFIG_FILE_PATH);
 		if (!config_content.has_value()) {
@@ -999,6 +1001,19 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		int fd = -1;
 		const auto result = std::from_chars(value.data(), value.data() + value.size(), fd);
 		return result.ec == std::errc() && result.ptr == value.data() + value.size() && fd >= 0 ? fd : -1;
+	}
+
+	// What the application has written after an earlier authentication had ended is not meant for this one
+	static void discard_old_cancel(pam_handle_t* pamh) {
+		const int fd = cancel_descriptor(pamh);
+		if (fd < 0) {
+			return;
+		}
+		pollfd watched{fd, POLLIN, 0};
+		std::uint64_t value = 0;
+		if (poll(&watched, 1, 0) > 0 && (watched.revents & POLLIN) != 0 && read(fd, &value, sizeof(value)) == sizeof(value)) {
+			howdy_log(LOG_DEBUG, "Discarded an end of an earlier authentication in HOWDY_CANCEL_FD");
+		}
 	}
 
 	// The start of the authentication, the wait for the answers of the methods counts from here

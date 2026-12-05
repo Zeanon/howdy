@@ -471,8 +471,10 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 		return result_;
 	}
 
-	// All the waiting for a daemon that is not there is counted together
-	const auto reconnect_deadline = std::chrono::steady_clock::now() + RECONNECT_TIMEOUT;
+	// How long a daemon that is not there is waited for, counted from the start and again from the loss of a
+	// request
+	auto reconnect_deadline = std::chrono::steady_clock::now() + RECONNECT_TIMEOUT;
+	bool lost_before = false;
 	int retries = 0;
 	bool no_match = true;
 	bool terminated = cancelled_;
@@ -482,16 +484,26 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 			cleanup();
 			return result_;
 		}
+		const auto requested = std::chrono::steady_clock::now();
 
 		process_events(on_scanning);
 
 		// The daemon went away during the request (it is restarted, after an update for example):
 		// a new request, as long as it is back in time, and this is not one of the tries
-		if ((result_ == Result::Disconnected || result_ == Result::UnknownRequest) && !cancelled_ && std::chrono::steady_clock::now() < reconnect_deadline) {
-			howdy_log(LOG_NOTICE, "Face: the daemon went away, starting the request again");
-			request_started_ = false;
-			request_id_.clear();
-			continue;
+		if ((result_ == Result::Disconnected || result_ == Result::UnknownRequest) && !cancelled_) {
+			// The time is counted anew for the first loss and after a request that has lasted (the computer
+			// goes to sleep during a long scan). A daemon that is lost over and over is given up in the end
+			const auto now = std::chrono::steady_clock::now();
+			if (!lost_before || now - requested >= RECONNECT_TIMEOUT) {
+				lost_before = true;
+				reconnect_deadline = now + RECONNECT_TIMEOUT;
+			}
+			if (now < reconnect_deadline) {
+				howdy_log(LOG_NOTICE, "Face: the daemon went away, starting the request again");
+				request_started_ = false;
+				request_id_.clear();
+				continue;
+			}
 		}
 
 		if (result_ == Result::NoDevice && !cancelled_) {

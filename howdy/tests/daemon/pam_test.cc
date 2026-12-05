@@ -14,6 +14,8 @@
 //   PAM_TEST_HOLD_MESSAGE=<file> showing "Please look directly into the camera" lasts until the file is there
 //   PAM_TEST_UBSAN_LOG=<path>  where UBSan writes its reports, if the program is built with it
 //   PAM_TEST_CANCEL_AFTER=<ms> the program ends the authentication itself after this time, through HOWDY_CANCEL_FD
+//   PAM_TEST_CANCEL_STALE=1    HOWDY_CANCEL_FD holds a value before the authentication starts, as one that came
+//                              too late for an earlier one
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -144,6 +146,10 @@ bool authenticate(const char* confdir, const char* service, const char* user, in
 			const std::string files = swap;
 			const auto colon = files.find(':');
 			std::filesystem::copy_file(files.substr(0, colon), files.substr(colon + 1), std::filesystem::copy_options::overwrite_existing);
+		}
+		if (std::getenv("PAM_TEST_CANCEL_STALE") != nullptr) {
+			const int stale = eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK);
+			pam_putenv(handle, ("HOWDY_CANCEL_FD=" + std::to_string(stale)).c_str());
 		}
 		std::thread canceller;
 		const char* cancel_after = std::getenv("PAM_TEST_CANCEL_AFTER");

@@ -40,3 +40,5 @@ An application that is not run at a terminal, a lock screen for example, can end
 authentication: it creates an `eventfd`, puts `HOWDY_CANCEL_FD=<descriptor>` into the environment of
 PAM (`pam_putenv()`) before `pam_authenticate()`, and writes to it when the authentication is to end.
 All methods end, the module returns `PAM_CONV_ERR` and takes the value from the descriptor.
+What is in the descriptor when an authentication starts is discarded: it came too late for the one
+before.
