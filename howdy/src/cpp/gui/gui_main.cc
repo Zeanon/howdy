@@ -20,11 +20,16 @@ namespace {
 // How often is looked whether the windows are to be closed, in milliseconds
 constexpr guint STOP_CHECK_INTERVAL = 100;
 
+// What close_when_asked() is given: a function pointer can not be passed as gpointer without a cast that
+// clang-tidy refuses
+struct StopCheck {
+	bool (*requested)();
+};
+
 // Ends the loops of the dialogs, the one of an enrollment is cancelled by it, and then the one of the windows:
 // they release the camera when they are destroyed. Again and again, until the process ends.
 gboolean close_when_asked(gpointer data) {
-	const auto stop_requested = *static_cast<bool (**)()>(data);
-	if (!stop_requested()) {
+	if (!static_cast<const StopCheck*>(data)->requested()) {
 		return G_SOURCE_CONTINUE;
 	}
 	GList* windows = gtk_window_list_toplevels();
@@ -56,7 +61,8 @@ int run_gui(bool force_onboarding, bool (*stop_requested)()) {
 		std::cerr << "Could not enter " << howdy::paths::GTK_DATA_DIR << ", the logos will be missing\n";
 	}
 
-	g_timeout_add(STOP_CHECK_INTERVAL, close_when_asked, static_cast<void*>(&stop_requested));
+	StopCheck stop_check{stop_requested};
+	g_timeout_add(STOP_CHECK_INTERVAL, close_when_asked, &stop_check);
 
 	try {
 		const std::string onboarding_glade = (data_dir / "onboarding.glade").string();
