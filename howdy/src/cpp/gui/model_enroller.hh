@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <gtk/gtk.h>
 
@@ -69,6 +70,8 @@ class ModelEnroller {
 	howdy::EnrollTiming timing_;
 	// The job whose face recognition is being loaded
 	Job* loading_ = nullptr;
+	// Those whose thread has not come back to the main loop yet, the cancelled ones too
+	std::vector<Job*> preparing_;
 	// Held while a thread opens the camera: one that was cancelled closes it again before the next one opens it
 	std::shared_ptr<std::timed_mutex> camera_opening_ = std::make_shared<std::timed_mutex>();
 	// Work in the background must not touch a destroyed enroller

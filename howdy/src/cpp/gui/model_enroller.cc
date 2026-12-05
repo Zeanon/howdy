@@ -48,12 +48,27 @@ ModelEnroller::ModelEnroller(ManagementClient& client, std::string user) : clien
 
 ModelEnroller::~ModelEnroller() {
 	*alive_ = false;
+	if (preparing_.empty()) {
+		return;
+	}
+	// The process may end now, for a signal for example, and the main loop does not run any more: a camera
+	// that is being opened or was opened would keep the settings of Howdy
+	for (Job* job : preparing_) {
+		job->cancelled = true;
+	}
+	const std::unique_lock<std::timed_mutex> lock(*camera_opening_, CAMERA_OPEN_WAIT);
+	if (lock.owns_lock()) {
+		for (Job* job : preparing_) {
+			job->camera.reset();
+		}
+	}
 }
 
 void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done done, std::function<GtkWidget*()> ready) {
 	auto* job = new Job{this, alive_, parent, label, std::move(done), std::move(ready), {}, {}, {}, 60, ""}; // NOLINT(cppcoreguidelines-owning-memory)
 	const std::string user = user_;
 	loading_ = job;
+	preparing_.push_back(job);
 
 	// Loading the models and opening the camera takes seconds
 	std::thread([job, user, camera_opening = camera_opening_] {
@@ -91,10 +106,14 @@ void ModelEnroller::cancel() {
 
 gboolean ModelEnroller::on_prepared(gpointer data) {
 	std::unique_ptr<Job> job(static_cast<Job*>(data));
-	if (!*job->alive || job->cancelled) {
+	if (!*job->alive) {
 		return G_SOURCE_REMOVE;
 	}
 	ModelEnroller* self = job->enroller;
+	std::erase(self->preparing_, job.get());
+	if (job->cancelled) {
+		return G_SOURCE_REMOVE;
+	}
 	self->loading_ = nullptr;
 
 	const auto finish = [&job](ModelEnroller::Outcome outcome, const std::string& error = "") {
