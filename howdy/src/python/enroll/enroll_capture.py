@@ -43,6 +43,9 @@ HINT = "Move your head a little"
 HINT_LESS = "Turn your head less"
 # The one if there is mostly not exactly one face to be seen
 HINT_UNSEEN = "Keep only your face in view"
+# The one if no frame was bright enough, and the one if all of them were black
+HINT_DARK = "Too dark, move closer to the camera"
+HINT_BLACK = "Only black frames, check the IR emitter"
 SAMPLES_PER_STEP = 2
 # After this many frames in a row that are too different from the sample of the
 # step, that sample was the wrong one
@@ -294,8 +297,12 @@ def capture_guided_samples(
 			)  # Thickness 2 or 3?
 		return face_locations, overlay
 
+	# The last frame was black or darker than dark_threshold, or fully black
+	last_dark = False
+	last_black = False
+
 	def get_frame():
-		nonlocal latest_frame, last_overlay
+		nonlocal latest_frame, last_overlay, last_dark, last_black
 
 		try:
 			frame, gsframe = video_capture.read_frame()
@@ -310,7 +317,11 @@ def capture_guided_samples(
 
 		gsframe = clahe.apply(gsframe)
 
+		too_dark = dark_tries
 		face_locations, overlay = compute_face_locations(gsframe)
+		# No overlay: no faces were looked for. A black frame is not counted as too dark
+		last_dark = overlay is None
+		last_black = last_dark and dark_tries == too_dark
 
 		gsframe = cv2.cvtColor(gsframe, cv2.COLOR_GRAY2RGB)
 		if overlay is not None:
@@ -440,8 +451,11 @@ def capture_guided_samples(
 			)
 			hinted = None
 			rejected = {ALIKE: 0, DIFFERENT: 0}
-			# Frames without exactly one face: none (or too dark) or several
+			# Frames without exactly one face (none or several), those too dark to look and
+			# the black ones
 			unseen = 0
+			dark = 0
+			black = 0
 
 			# A frame that can not be used is replaced by another one, the user can
 			# always cancel
@@ -452,7 +466,13 @@ def capture_guided_samples(
 			):
 				# Every hint_seconds, what the frames since then ask for
 				if clock() >= hint_at:
-					if unseen > rejected[ALIKE] + rejected[DIFFERENT]:
+					# Single dark frames say nothing, an IR emitter may blink
+					if (
+						dark + black
+						and unseen + rejected[ALIKE] + rejected[DIFFERENT] == 0
+					):
+						hint = HINT_DARK if dark else HINT_BLACK
+					elif unseen > rejected[ALIKE] + rejected[DIFFERENT]:
 						hint = HINT_UNSEEN
 					elif rejected[DIFFERENT] > rejected[ALIKE]:
 						hint = HINT_LESS
@@ -463,11 +483,18 @@ def capture_guided_samples(
 						hinted = hint
 					rejected = {ALIKE: 0, DIFFERENT: 0}
 					unseen = 0
+					dark = 0
+					black = 0
 					hint_at = clock() + hint_seconds
 
 				frame, face_locations = get_frame()
 				if len(face_locations) != 1:
-					unseen += 1
+					if last_black:
+						black += 1
+					elif last_dark:
+						dark += 1
+					else:
+						unseen += 1
 					continue
 
 				offered = step.offer(list(encode(frame, face_locations[0])))

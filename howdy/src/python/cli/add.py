@@ -150,6 +150,8 @@ def load_models(use_cnn, use_openvino, openvino_device, user):
 # Held while the camera is opened: the thread of a capture that was cancelled closes it
 # again before the next one opens it
 _camera_opening = threading.Lock()
+# How long the opening of the camera by an earlier attempt is waited for, in seconds
+CAMERA_OPEN_WAIT = 10
 
 
 def open_camera(config, cancelled=None):
@@ -159,11 +161,17 @@ def open_camera(config, cancelled=None):
 				camera.release()
 			raise enroll_helper.EnrollCancelled()
 
-	with _camera_opening:
+	if not _camera_opening.acquire(timeout=CAMERA_OPEN_WAIT):
+		raise NoDeviceException(
+			S("The camera does not answer, an earlier attempt is still opening it")
+		)
+	try:
 		check()
 		camera = VideoCapture(config)
 		check(camera)
 		return camera
+	finally:
+		_camera_opening.release()
 
 
 def run(dialog=None, cancelled=None):

@@ -45,6 +45,33 @@ constexpr const char* HINT = "Move your head a little";
 constexpr const char* HINT_LESS = "Turn your head less";
 // The one if there is mostly not exactly one face to be seen
 constexpr const char* HINT_UNSEEN = "Keep only your face in view";
+// The one if no frame was bright enough, and the one if all of them were black
+constexpr const char* HINT_DARK = "Too dark, move closer to the camera";
+constexpr const char* HINT_BLACK = "Only black frames, check the IR emitter";
+// The frames of a step since the last hint that have not become samples
+struct FramesSince {
+	int alike = 0;
+	int different = 0;
+	// Without exactly one face: none or several
+	int unseen = 0;
+	// Too dark to look for one, and fully black
+	int dark = 0;
+	int black = 0;
+};
+
+// What they ask the user to do
+const char* hint_for(const FramesSince& since) {
+	const int bright = since.alike + since.different + since.unseen;
+	// Single dark frames say nothing, an IR emitter may blink
+	if (bright == 0 && since.dark + since.black > 0) {
+		return since.dark > 0 ? HINT_DARK : HINT_BLACK;
+	}
+	if (since.unseen > since.alike + since.different) {
+		return HINT_UNSEEN;
+	}
+	return since.different > since.alike ? HINT_LESS : HINT;
+}
+
 // Samples of a model (auth cost is one norm per stored vector)
 constexpr std::size_t MAX_SAMPLES = 1 + (GUIDE_STEPS.size() * SAMPLES_PER_STEP);
 // The first frames are used to find a face
@@ -155,6 +182,10 @@ class Worker {
 	struct Frame {
 		cv::Mat frame;
 		std::vector<dlib::rectangle> faces;
+		// Black or darker than dark_threshold, no faces were looked for
+		bool dark = false;
+		// Fully black
+		bool black = false;
 	};
 
 	[[nodiscard]] bool stopped() const {
@@ -182,10 +213,12 @@ class Worker {
 
 		std::vector<dlib::rectangle> faces;
 		cv::Mat overlay;
+		bool dark = true;
 
 		// If the image is fully black due to a bad camera read, skip it
 		const auto darkness = frame_darkness(gray);
-		if (darkness.has_value() && *darkness != 100) {
+		const bool black = !darkness.has_value() || *darkness == 100;
+		if (!black) {
 			// Include this frame in calculating our average session brightness
 			dark_running_total_ += *darkness;
 			++valid_frames_;
@@ -194,6 +227,7 @@ class Worker {
 			if (*darkness > settings_.dark_threshold) {
 				++dark_tries_;
 			} else {
+				dark = false;
 				faces = settings_.backend.detect(gray);
 				overlay = cv::Mat::zeros(gray.size(), CV_8UC3);
 				for (const auto& face : faces) {
@@ -209,7 +243,7 @@ class Worker {
 		}
 
 		publish_preview(gray, overlay);
-		return {frame, std::move(faces)};
+		return {frame, std::move(faces), dark, black};
 	}
 
 	void publish_preview(const cv::Mat& gray, const cv::Mat& overlay) {
@@ -314,34 +348,29 @@ class Worker {
 			// Every `hint` seconds of the step, what the frames since then ask for
 			double next_hint = settings_.timing.hint;
 			const char* hinted = nullptr;
-			int alike = 0;
-			int different = 0;
-			// Frames without exactly one face: none (or too dark) or several
-			int unseen = 0;
+			FramesSince since;
 			// A frame that can not be used is replaced by another one, the user can always cancel
 			while (!stopped() && step.count() < SAMPLES_PER_STEP) {
 				if (seconds_since(step_start) >= next_hint) {
-					const char* hint = unseen > alike + different ? HINT_UNSEEN : different > alike ? HINT_LESS : HINT;
+					const char* hint = hint_for(since);
 					if (hint != hinted) {
 						shared_.post({Event::Kind::Guide, std::string(prompt) + "\n" + hint});
 						hinted = hint;
 					}
-					alike = 0;
-					different = 0;
-					unseen = 0;
+					since = {};
 					next_hint = seconds_since(step_start) + settings_.timing.hint;
 				}
 
 				const Frame frame = get_frame();
 				if (frame.faces.size() != 1) {
-					++unseen;
+					++(frame.black ? since.black : frame.dark ? since.dark : since.unseen);
 					continue;
 				}
 
 				switch (step.offer(encode(frame, frame.faces[0]))) {
 					case Offered::Changed: shared_.post({Event::Kind::Progress, "", samples.size(), total}); break;
-					case Offered::Alike: ++alike; break;
-					case Offered::Different: ++different; break;
+					case Offered::Alike: ++since.alike; break;
+					case Offered::Different: ++since.different; break;
 				}
 			}
 		}

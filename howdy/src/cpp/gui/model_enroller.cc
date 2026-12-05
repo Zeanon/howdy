@@ -1,8 +1,10 @@
 #include "model_enroller.hh"
 
 #include <atomic>
+#include <chrono>
 #include <ctime>
 #include <filesystem>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -12,9 +14,15 @@
 #include "face_backend.hh"
 #include "face_setup.hh"
 #include "paths.hh"
+#include "process.hh"
 #include "video_capture.hh"
 
 namespace gtkui {
+
+namespace {
+// How long the opening of the camera by an earlier attempt is waited for
+constexpr auto CAMERA_OPEN_WAIT = std::chrono::seconds(10);
+} // namespace
 
 // What the thread prepares for the capture
 struct ModelEnroller::Job {
@@ -53,7 +61,10 @@ void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done don
 			job->config = std::make_unique<howdy::Config>((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
 			job->dark_threshold = job->config->get_float("video", "dark_threshold");
 			job->backend = howdy::create_face_backend(*job->config, user);
-			const std::lock_guard<std::mutex> lock(*camera_opening);
+			const std::unique_lock<std::timed_mutex> lock(*camera_opening, CAMERA_OPEN_WAIT);
+			if (!lock.owns_lock()) {
+				throw std::runtime_error(S("The camera does not answer, an earlier attempt is still opening it"));
+			}
 			if (!job->cancelled) {
 				job->camera = std::make_unique<howdy::VideoCapture>(*job->config);
 			}

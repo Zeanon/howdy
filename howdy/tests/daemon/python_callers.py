@@ -2044,7 +2044,12 @@ OTHER, ODD = [0, 0, 1], [1, -0.4, 0]
 TURNED, TURNED_MORE = [1, 0.65, 0], [1, 0.65, 0.2]
 
 
-def one_step(frames, detector=lambda frame, upsample: [rectangle], **thresholds):
+def one_step(
+	frames,
+	detector=lambda frame, upsample: [rectangle],
+	read=lambda: picture,
+	**thresholds,
+):
 	"""The samples of a model with one step, and what was said, if the encoder sees
 	these faces one after the other"""
 	seen = iter(frames)
@@ -2060,7 +2065,9 @@ def one_step(frames, detector=lambda frame, upsample: [rectangle], **thresholds)
 				),
 				face_detector=detector,
 				video_capture=types.SimpleNamespace(
-					read_frame=lambda: (np.dstack([picture] * 3), picture.copy())
+					read_frame=lambda: (lambda gray: (np.dstack([gray] * 3), gray))(
+						read().copy()
+					)
 				),
 				pose_predictor=lambda frame, face: face,
 				dark_threshold=60,
@@ -2096,6 +2103,20 @@ said = one_step(
 	detector=lambda frame, upsample: [rectangle] * next(looks, 1),
 )[1]
 check("frames without a face say so", any("in view" in s for s in said), True)
+# Bright for the frontal sample, then a few frames that are black or too dark (a quarter
+# of the picture is lit)
+dim = np.zeros_like(picture)
+dim[:, :80] = picture[:, :80]
+for what, frame, hint in (
+	("dark frames", dim, "Too dark"),
+	("black frames", np.zeros_like(picture), "IR emitter"),
+):
+	lit = iter([True, False, False, False])
+	said = one_step(
+		[BASE, FIRST, SECOND],
+		read=lambda: picture if next(lit, True) else frame,
+	)[1]
+	check(f"{what} say so", [any(h in s for s in said) for h in (hint,)], [True])
 check(
 	"a duplicate of an earlier step is a sample",
 	one_step([BASE, BASE, SECOND])[0],
@@ -2664,6 +2685,20 @@ try:
 		("cancelled", []),
 	)
 	check("without a cancel it is kept", opening(None, None), "kept")
+	camera_log.clear()
+	wait, add.CAMERA_OPEN_WAIT = add.CAMERA_OPEN_WAIT, 0.05
+	with add._camera_opening:
+		try:
+			add.open_camera(None)
+			result = "opened"
+		except add.NoDeviceException:
+			result = "refused"
+	add.CAMERA_OPEN_WAIT = wait
+	check(
+		"an opening that hangs: the next one gives up",
+		(result, camera_log),
+		("refused", []),
+	)
 finally:
 	add.VideoCapture = original_capture
 
