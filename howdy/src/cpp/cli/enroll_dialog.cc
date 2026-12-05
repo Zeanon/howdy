@@ -43,6 +43,8 @@ constexpr std::size_t SAMPLES_PER_STEP = 2;
 constexpr const char* HINT = "Move your head a little";
 // The one if the frames are mostly too different
 constexpr const char* HINT_LESS = "Turn your head less";
+// The one if there is mostly not exactly one face to be seen
+constexpr const char* HINT_UNSEEN = "Keep only your face in view";
 // Samples of a model (auth cost is one norm per stored vector)
 constexpr std::size_t MAX_SAMPLES = 1 + (GUIDE_STEPS.size() * SAMPLES_PER_STEP);
 // The first frames are used to find a face
@@ -314,21 +316,25 @@ class Worker {
 			const char* hinted = nullptr;
 			int alike = 0;
 			int different = 0;
+			// Frames without exactly one face: none (or too dark) or several
+			int unseen = 0;
 			// A frame that can not be used is replaced by another one, the user can always cancel
 			while (!stopped() && step.count() < SAMPLES_PER_STEP) {
 				if (seconds_since(step_start) >= next_hint) {
-					const char* hint = different > alike ? HINT_LESS : HINT;
+					const char* hint = unseen > alike + different ? HINT_UNSEEN : different > alike ? HINT_LESS : HINT;
 					if (hint != hinted) {
 						shared_.post({Event::Kind::Guide, std::string(prompt) + "\n" + hint});
 						hinted = hint;
 					}
 					alike = 0;
 					different = 0;
+					unseen = 0;
 					next_hint = seconds_since(step_start) + settings_.timing.hint;
 				}
 
 				const Frame frame = get_frame();
 				if (frame.faces.size() != 1) {
+					++unseen;
 					continue;
 				}
 

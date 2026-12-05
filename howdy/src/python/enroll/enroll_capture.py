@@ -41,6 +41,8 @@ HINT_SECONDS = 6.0
 HINT = "Move your head a little"
 # The one if the frames are mostly too different
 HINT_LESS = "Turn your head less"
+# The one if there is mostly not exactly one face to be seen
+HINT_UNSEEN = "Keep only your face in view"
 SAMPLES_PER_STEP = 2
 # After this many frames in a row that are too different from the sample of the
 # step, that sample was the wrong one
@@ -438,6 +440,8 @@ def capture_guided_samples(
 			)
 			hinted = None
 			rejected = {ALIKE: 0, DIFFERENT: 0}
+			# Frames without exactly one face: none (or too dark) or several
+			unseen = 0
 
 			# A frame that can not be used is replaced by another one, the user can
 			# always cancel
@@ -448,15 +452,22 @@ def capture_guided_samples(
 			):
 				# Every hint_seconds, what the frames since then ask for
 				if clock() >= hint_at:
-					hint = HINT_LESS if rejected[DIFFERENT] > rejected[ALIKE] else HINT
+					if unseen > rejected[ALIKE] + rejected[DIFFERENT]:
+						hint = HINT_UNSEEN
+					elif rejected[DIFFERENT] > rejected[ALIKE]:
+						hint = HINT_LESS
+					else:
+						hint = HINT
 					if hint != hinted:
 						events.put(("emit", guide_line(prompt + "\n" + hint)))
 						hinted = hint
 					rejected = {ALIKE: 0, DIFFERENT: 0}
+					unseen = 0
 					hint_at = clock() + hint_seconds
 
 				frame, face_locations = get_frame()
 				if len(face_locations) != 1:
+					unseen += 1
 					continue
 
 				offered = step.offer(list(encode(frame, face_locations[0])))

@@ -2037,7 +2037,7 @@ OTHER, ODD = [0, 0, 1], [1, -0.4, 0]
 TURNED, TURNED_MORE = [1, 0.65, 0], [1, 0.65, 0.2]
 
 
-def one_step(frames, **thresholds):
+def one_step(frames, detector=lambda frame, upsample: [rectangle], **thresholds):
 	"""The samples of a model with one step, and what was said, if the encoder sees
 	these faces one after the other"""
 	seen = iter(frames)
@@ -2051,7 +2051,7 @@ def one_step(frames, **thresholds):
 				face_encoder=types.SimpleNamespace(
 					encode=lambda frame, face: np.array(next(seen))
 				),
-				face_detector=lambda frame, upsample: [rectangle],
+				face_detector=detector,
 				video_capture=types.SimpleNamespace(
 					read_frame=lambda: (np.dstack([picture] * 3), picture.copy())
 				),
@@ -2082,6 +2082,13 @@ check(
 )
 said = one_step([BASE, FIRST] + [OTHER] * 4 + [SECOND])[1]
 check("frames that are too different say so", any("less" in s for s in said), True)
+# The face is there for the frontal sample, then gone for a few frames
+looks = iter([1, 0, 0, 0])
+said = one_step(
+	[BASE, FIRST, SECOND],
+	detector=lambda frame, upsample: [rectangle] * next(looks, 1),
+)[1]
+check("frames without a face say so", any("in view" in s for s in said), True)
 check(
 	"a duplicate of an earlier step is a sample",
 	one_step([BASE, BASE, SECOND])[0],
@@ -2613,6 +2620,46 @@ check(
 
 started = []
 done_first.set()
+camera_log = []
+
+
+class LoggedCamera:
+	def __init__(self, config):
+		camera_log.append("opened")
+		if config is not None:
+			config.set()
+
+	def release(self):
+		camera_log.append("released")
+
+
+def opening(config, cancelled):
+	try:
+		add.open_camera(config, cancelled)
+		return "kept"
+	except helper.EnrollCancelled:
+		return "cancelled"
+
+
+original_capture = add.VideoCapture
+add.VideoCapture = LoggedCamera
+try:
+	click = threading.Event()
+	check(
+		"cancelled while the camera opens: closed again",
+		(opening(click, click), camera_log),
+		("cancelled", ["opened", "released"]),
+	)
+	camera_log.clear()
+	check(
+		"cancelled before: not opened",
+		(opening(None, click), camera_log),
+		("cancelled", []),
+	)
+	check("without a cancel it is kept", opening(None, None), "kept")
+finally:
+	add.VideoCapture = original_capture
+
 check(
 	"nothing starts after Cancel",
 	(cancellable(lambda: started.append(True), done_first)[0], started),

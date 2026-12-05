@@ -1,5 +1,6 @@
 #include "model_enroller.hh"
 
+#include <atomic>
 #include <ctime>
 #include <filesystem>
 #include <thread>
@@ -30,8 +31,8 @@ struct ModelEnroller::Job {
 	std::unique_ptr<howdy::VideoCapture> camera;
 	double dark_threshold = 60;
 	std::string error;
-	// Only used by the main loop, as `done` is
-	bool cancelled = false;
+	// Set by the main loop, the thread looks at it too
+	std::atomic<bool> cancelled = false;
 };
 
 ModelEnroller::ModelEnroller(ManagementClient& client, std::string user) : client_(client), user_(std::move(user)) {
@@ -47,12 +48,18 @@ void ModelEnroller::enroll(GtkWindow* parent, const std::string& label, Done don
 	loading_ = job;
 
 	// Loading the models and opening the camera takes seconds
-	std::thread([job, user] {
+	std::thread([job, user, camera_opening = camera_opening_] {
 		try {
 			job->config = std::make_unique<howdy::Config>((std::filesystem::path(howdy::paths::CONFIG_DIR) / "config.ini").string());
 			job->dark_threshold = job->config->get_float("video", "dark_threshold");
 			job->backend = howdy::create_face_backend(*job->config, user);
-			job->camera = std::make_unique<howdy::VideoCapture>(*job->config);
+			const std::lock_guard<std::mutex> lock(*camera_opening);
+			if (!job->cancelled) {
+				job->camera = std::make_unique<howdy::VideoCapture>(*job->config);
+			}
+			if (job->cancelled) {
+				job->camera.reset();
+			}
 		} catch (const std::exception& exc) {
 			job->error = exc.what();
 		}

@@ -7,6 +7,7 @@ import json
 import time
 import asyncio
 import builtins
+import threading
 
 from ..i18n import S  # type: ignore
 from ..model_limits import (  # type: ignore
@@ -146,6 +147,25 @@ def load_models(use_cnn, use_openvino, openvino_device, user):
 	return face_detector, face_encoder, pose_predictor
 
 
+# Held while the camera is opened: the thread of a capture that was cancelled closes it
+# again before the next one opens it
+_camera_opening = threading.Lock()
+
+
+def open_camera(config, cancelled=None):
+	def check(camera=None):
+		if cancelled is not None and cancelled.is_set():
+			if camera is not None:
+				camera.release()
+			raise enroll_helper.EnrollCancelled()
+
+	with _camera_opening:
+		check()
+		camera = VideoCapture(config)
+		check(camera)
+		return camera
+
+
 def run(dialog=None, cancelled=None):
 	asyncio.run(_run(dialog=dialog, cancelled=cancelled))
 
@@ -250,7 +270,7 @@ async def _run(dialog=None, cancelled=None):
 		# Set up video_capture
 		try:
 			video_capture = while_loading(
-				lambda: VideoCapture(config), lambda camera: camera.release()
+				lambda: open_camera(config, cancelled), lambda camera: camera.release()
 			)
 		except NoDeviceException as exc:
 			exit(exc.message)
