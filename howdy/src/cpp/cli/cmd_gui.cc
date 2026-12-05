@@ -10,7 +10,9 @@ namespace howdy::cli {
 
 int run_gui(const Options& options) {
 #ifdef HOWDY_WITH_GUI
-	return gtkui::run_gui(options.force_onboarding);
+	// A signal closes the windows, so that a camera in use gets its settings back
+	const DeferredTermination termination;
+	return gtkui::run_gui(options.force_onboarding, DeferredTermination::requested);
 #else
 	(void)options;
 	throw CliError("howdy was built without the graphical interface");

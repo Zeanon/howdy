@@ -1,5 +1,6 @@
 #pragma once
 
+#include <csignal>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -49,6 +50,35 @@ class CliCancelled : public CliError {
   public:
 	CliCancelled() : CliError("", EXIT_CANCELLED) {
 	}
+};
+
+// While the camera is in use SIGINT, SIGTERM and SIGHUP must not end the process at once: the camera would
+// keep the settings of Howdy. The first one is only noted, the command then releases the camera. SIGALRM
+// ends the process 5 seconds later, a camera can hang, and so does a second SIGINT or SIGTERM. A second
+// SIGHUP does not, a closed terminal can send more than one. An ignored SIGHUP (nohup) stays ignored.
+// SIGPIPE is ignored: the program that reads the output can be gone before the camera is released. To be
+// made before the camera, so that it ends after it.
+class DeferredTermination {
+  public:
+	DeferredTermination();
+	~DeferredTermination();
+	DeferredTermination(const DeferredTermination&) = delete;
+	DeferredTermination& operator=(const DeferredTermination&) = delete;
+	DeferredTermination(DeferredTermination&&) = delete;
+	DeferredTermination& operator=(DeferredTermination&&) = delete;
+
+	// The signals are what they were before
+	void restore();
+	// One of them has arrived
+	static bool requested();
+	// SIGINT or SIGHUP has: the user wants nothing to be saved
+	static bool interrupted();
+
+  private:
+	struct sigaction interrupt_{};
+	struct sigaction terminate_{};
+	struct sigaction hangup_{};
+	struct sigaction pipe_{};
 };
 
 // Print a line of progress, unless a graphical frontend runs the command

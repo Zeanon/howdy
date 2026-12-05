@@ -496,6 +496,10 @@ gboolean update_ui(gpointer data) {
 	auto* dialog = static_cast<Dialog*>(data);
 	Shared& shared = *dialog->shared;
 
+	if (dialog->settings->stop_requested && dialog->settings->stop_requested()) {
+		shared.abort();
+	}
+
 	cv::Mat preview;
 	std::deque<Event> events;
 	{

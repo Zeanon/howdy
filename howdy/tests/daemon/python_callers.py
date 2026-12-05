@@ -22,6 +22,7 @@ import pwd
 import re
 import shutil
 import subprocess
+import signal
 import sys
 import threading
 import time
@@ -2118,6 +2119,11 @@ for what, frame, hint in (
 	)[1]
 	check(f"{what} say so", [any(h in s for s in said) for h in (hint,)], [True])
 check(
+	"a request to stop cancels the capture",
+	one_step([BASE, FIRST, SECOND], stop_requested=lambda: True)[0].partition("(")[0],
+	"EnrollCancelled",
+)
+check(
 	"a duplicate of an earlier step is a sample",
 	one_step([BASE, BASE, SECOND])[0],
 	[BASE, BASE, SECOND],
@@ -2452,7 +2458,7 @@ originals = (
 	paths_factory.config_file_path,
 )
 capture_module.VideoCapture = lambda _: types.SimpleNamespace(
-	read_frame=lambda: (None, None)
+	read_frame=lambda: (None, None), release=lambda: None
 )
 snapshot.generate = lambda frames, lines: written.extend(lines) or "file"
 paths_factory.config_file_path = lambda: snapshot_config
@@ -2472,6 +2478,7 @@ import builtins  # noqa: E402
 
 from howdy import openvino_face  # noqa: E402
 from howdy.cli import add, clear, remove  # noqa: E402
+from howdy import termination as termination_module  # noqa: E402
 
 add_config = os.path.join(WORK_DIR, "add.ini")
 with open(add_config, "w") as handle:
@@ -2569,8 +2576,16 @@ def still_reading(**kwargs):
 	raise add.enroll_helper.EnrollCancelled()
 
 
+def terminated(**kwargs):
+	os.kill(os.getpid(), signal.SIGTERM)
+	if kwargs["stop_requested"]():
+		raise add.enroll_helper.EnrollCancelled()
+	return []
+
+
 for name, capture, want in (
 	("a cancel", cancelled, (3, [True])),
+	("SIGTERM", terminated, (3, [True])),
 	("a cancel while the camera does not answer", still_reading, (3, [])),
 ):
 	for owner, attribute, value in patched:
@@ -2584,6 +2599,104 @@ for name, capture, want in (
 	for owner, attribute, value in originals:
 		setattr(owner, attribute, value)
 	check(f"howdy add, {name}: exit status and release", (code, released), want)
+
+
+# The opening of the camera does not return before the process is told to end
+opened = threading.Event()
+ended = []
+
+
+def hanging_camera(config):
+	os.kill(os.getpid(), signal.SIGTERM)
+	opened.wait(10)
+	return types.SimpleNamespace(release=lambda: None)
+
+
+def end_of_process(code):
+	ended.append(code)
+	opened.set()
+
+
+for owner, attribute, value in patched:
+	setattr(owner, attribute, value)
+add.VideoCapture = hanging_camera
+add.enroll_capture.capture_guided_samples = cancelled
+handlers = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+with (
+	mock.patch.object(termination_module, "TERMINATION_DEADLINE", 0.1),
+	mock.patch.object(os, "_exit", end_of_process),
+):
+	exit_code(add.run)
+for owner, attribute, value in originals:
+	setattr(owner, attribute, value)
+check("a camera that hangs: SIGTERM ends howdy add in time", ended, [3])
+check(
+	"and the handlers are the old ones again",
+	[signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)],
+	handlers,
+)
+
+
+def signalled_after_the_samples(number):
+	def capture(**kwargs):
+		os.kill(os.getpid(), number)
+		return [[0.5, 0.25]]
+
+	return capture
+
+
+for name, number, want in (
+	("Ctrl+C after the last sample saves nothing", signal.SIGINT, (3, 0)),
+	("SIGTERM then keeps the model, as Cancel does", signal.SIGTERM, (0, 1)),
+	("a closed terminal saves nothing", signal.SIGHUP, (3, 0)),
+):
+	for owner, attribute, value in patched:
+		setattr(owner, attribute, value)
+	add.enroll_capture.capture_guided_samples = signalled_after_the_samples(number)
+	sent.clear()
+	code = exit_code(add.run)
+	for owner, attribute, value in originals:
+		setattr(owner, attribute, value)
+	check(name, (code, len(sent)), want)
+
+# The main thread hangs for good in a call that is no Python: it locks a mutex twice
+HANGING = """
+import ctypes, sys
+sys.path.insert(0, sys.argv[1])
+from howdy import termination
+termination.TERMINATION_DEADLINE = float(sys.argv[2])
+termination.DeferredTermination()
+print("ready", flush=True)
+libc = ctypes.CDLL(None)
+mutex = ctypes.create_string_buffer(64)
+libc.pthread_mutex_lock(mutex)
+libc.pthread_mutex_lock(mutex)
+"""
+for name, deadline, signals in (
+	("a hang in the camera: the process ends after Ctrl+C", 0.5, 1),
+	("and at once with a second one", 60, 2),
+):
+	child = subprocess.Popen(
+		[
+			sys.executable,
+			"-c",
+			HANGING,
+			os.path.join(WORK_DIR, "pyhowdy"),
+			str(deadline),
+		],
+		stdout=subprocess.PIPE,
+	)
+	child.stdout.readline()
+	time.sleep(0.3)
+	for _ in range(signals):
+		child.send_signal(signal.SIGINT)
+		time.sleep(0.3)
+	try:
+		code = child.wait(10)
+	except subprocess.TimeoutExpired:
+		child.kill()
+		code = "running"
+	check(name, code, 3)
 
 
 print("--- what takes long in the window GUI can be cancelled")

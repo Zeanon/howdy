@@ -21,6 +21,7 @@ int run_snapshot(const Options& /*options*/, const std::vector<std::string>& ori
 	const Config config((std::filesystem::path(paths::CONFIG_DIR) / "config.ini").string());
 
 	// Start video capture
+	DeferredTermination termination;
 	std::unique_ptr<VideoCapture> video_capture;
 	try {
 		video_capture = std::make_unique<VideoCapture>(config);
@@ -40,6 +41,10 @@ int run_snapshot(const Options& /*options*/, const std::vector<std::string>& ori
 		throw CliError(exc.what(), EXIT_INVALID_DEVICE);
 	}
 	video_capture.reset();
+	termination.restore();
+	if (DeferredTermination::requested()) {
+		throw CliCancelled();
+	}
 
 	const std::time_t now = std::time(nullptr);
 	std::tm utc{};

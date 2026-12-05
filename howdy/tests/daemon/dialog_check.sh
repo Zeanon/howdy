@@ -10,6 +10,12 @@
 #       exited, then what it said.
 #   dialog_check.sh escape <program and arguments>
 #       The same, but presses Escape in the dialog.
+#   dialog_check.sh terminate <program and arguments>
+#       The same, but sends SIGTERM to the program while the dialog is open.
+#   dialog_check.sh interrupt <program and arguments>
+#       The same with SIGINT, as Ctrl+C in a terminal sends it.
+#   dialog_check.sh hangup <program and arguments>
+#       The same with SIGHUP, as a closed terminal sends it.
 #   dialog_check.sh late-cancel <seconds> <program and arguments>
 #       Clicks "Cancel" only after this time.
 set -uo pipefail
@@ -95,6 +101,18 @@ case "$mode" in
 		xdotool key Escape
 		report
 		;;
+	terminate | interrupt | hangup)
+		"$@" > "$log" 2>&1 &
+		pid=$!
+		dialog="$(find_dialog)" || no_dialog
+		sleep 1
+		case "$mode" in
+			terminate) kill -TERM "$pid" ;;
+			interrupt) kill -INT "$pid" ;;
+			hangup) kill -HUP "$pid" ;;
+		esac
+		report
+		;;
 	late-cancel)
 		delay=$1
 		shift
@@ -106,7 +124,7 @@ case "$mode" in
 		report
 		;;
 	*)
-		echo "usage: dialog_check.sh transient|cancel|escape|late-cancel ..."
+		echo "usage: dialog_check.sh transient|cancel|escape|terminate|interrupt|hangup|late-cancel ..."
 		exit 2
 		;;
 esac

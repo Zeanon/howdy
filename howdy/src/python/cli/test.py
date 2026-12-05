@@ -22,6 +22,7 @@ from .. import anti_spoof_core  # type: ignore
 from ..exit_codes import CompareResult  # type: ignore
 from ..rotation import fixed_rotation, rotate_frame  # type: ignore
 from ..recorders.video_capture import VideoCapture, NoDeviceException
+from ..termination import DeferredTermination  # type: ignore
 
 MANAGEMENT_BUS = "@management_bus@"
 MANAGEMENT_PATH = "@management_path@"
@@ -223,11 +224,6 @@ def open_camera():
 
 
 rotate = fixed_rotation(config.getint("video", "rotate"))
-try:
-	video_capture = open_camera()
-except NoDeviceException as exc:
-	print(exc.message)
-	sys.exit(CompareResult.InvalidDevice)
 
 
 def certainty_to_probability(certainty):
@@ -389,12 +385,24 @@ sec = int(time.monotonic())
 # recognition time
 rec_tm = 0
 
+# Now that the models are loaded: nothing looks for a signal while they are.
+# Ctrl+C must not end the process while the camera has the settings of Howdy
+termination = DeferredTermination()
+try:
+	video_capture = open_camera()
+except NoDeviceException as exc:
+	print(exc.message)
+	sys.exit(CompareResult.InvalidDevice)
+
 # Wrap everything in an keyboard interrupt handler
 try:
 	micromotion_detector.init()
 	texture_detector.init()
 	similarity_detector.init()
 	while True:
+		if termination.requested.is_set():
+			raise KeyboardInterrupt()
+
 		frame_tm = time.monotonic()
 
 		# Increment the frames
@@ -659,3 +667,6 @@ except KeyboardInterrupt:
 
 	# Release handle to the webcam
 	cv2.destroyAllWindows()
+finally:
+	video_capture.release()
+	termination.restore()

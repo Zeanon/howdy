@@ -577,8 +577,6 @@ int run_test(const Options& options, const std::vector<std::string>& original_ar
 	// Read config from disk
 	const Config config((std::filesystem::path(paths::CONFIG_DIR) / "config.ini").string());
 
-	const std::unique_ptr<VideoCapture> video_capture = open_camera(config);
-
 	// Read config values to use in the main loop
 	TestContext context;
 	context.bus = std::move(bus);
@@ -599,6 +597,11 @@ int run_test(const Options& options, const std::vector<std::string>& original_ar
 
 	const auto clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
 
+	// Now that the models are loaded: nothing looks for a signal while they are. It ends the loop below,
+	// so that the camera is released
+	const DeferredTermination termination;
+	const std::unique_ptr<VideoCapture> video_capture = open_camera(config);
+
 	// Open the window and attach a mouse listener
 	cv::namedWindow(WINDOW_NAME);
 	cv::setMouseCallback(WINDOW_NAME, on_mouse);
@@ -607,7 +610,7 @@ int run_test(const Options& options, const std::vector<std::string>& original_ar
 	// Recognition time
 	double rec_tm = 0;
 
-	for (;;) {
+	while (!DeferredTermination::requested()) {
 		const auto frame_start = Clock::now();
 		counter.tick(frame_start);
 

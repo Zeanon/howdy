@@ -15,7 +15,34 @@
 
 namespace gtkui {
 
-int run_gui(bool force_onboarding) {
+namespace {
+
+// How often is looked whether the windows are to be closed, in milliseconds
+constexpr guint STOP_CHECK_INTERVAL = 100;
+
+// Ends the loops of the dialogs, the one of an enrollment is cancelled by it, and then the one of the windows:
+// they release the camera when they are destroyed. Again and again, until the process ends.
+gboolean close_when_asked(gpointer data) {
+	const auto stop_requested = *static_cast<bool (**)()>(data);
+	if (!stop_requested()) {
+		return G_SOURCE_CONTINUE;
+	}
+	GList* windows = gtk_window_list_toplevels();
+	for (GList* item = windows; item != nullptr; item = item->next) {
+		if (GTK_IS_DIALOG(item->data) && gtk_widget_get_visible(GTK_WIDGET(item->data)) != FALSE) { // NOLINT(bugprone-assignment-in-if-condition)
+			gtk_dialog_response(GTK_DIALOG(item->data), GTK_RESPONSE_DELETE_EVENT);
+		}
+	}
+	g_list_free(windows);
+	if (gtk_main_level() > 0) {
+		gtk_main_quit();
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+} // namespace
+
+int run_gui(bool force_onboarding, bool (*stop_requested)()) {
 	// The position of the dialogs needs X11, XWayland is fine
 	setenv("GDK_BACKEND", "x11", 1);
 	if (gtk_init_check(nullptr, nullptr) == FALSE) {
@@ -28,6 +55,8 @@ int run_gui(bool force_onboarding) {
 	if (chdir(howdy::paths::GTK_DATA_DIR) != 0) {
 		std::cerr << "Could not enter " << howdy::paths::GTK_DATA_DIR << ", the logos will be missing\n";
 	}
+
+	g_timeout_add(STOP_CHECK_INTERVAL, close_when_asked, static_cast<void*>(&stop_requested));
 
 	try {
 		const std::string onboarding_glade = (data_dir / "onboarding.glade").string();

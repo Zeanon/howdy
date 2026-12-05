@@ -513,6 +513,36 @@ if [ "$HAS_XVFB" = 1 ]; then
 	# The user closes the dialog: a frontend can tell it from a failure
 	run xvfb-run -a "$TEST_DIR/dialog_check.sh" cancel "$HOWDY" add -y -- "cancelled"
 	expect_contains "closing the dialog has an exit code of its own" "$output" "exit code: 3"
+	# The setup assistant ends the command like this: it has to release the camera
+	run xvfb-run -a "$TEST_DIR/dialog_check.sh" terminate "$HOWDY" add -y -- "terminated"
+	expect_contains "SIGTERM cancels the capture" "$output" "exit code: 3"
+	run xvfb-run -a "$TEST_DIR/dialog_check.sh" interrupt "$HOWDY" add -y -- "interrupted"
+	expect_contains "so does Ctrl+C" "$output" "exit code: 3"
+	run xvfb-run -a "$TEST_DIR/dialog_check.sh" hangup "$HOWDY" add -y -- "hung up"
+	expect_contains "and a closed terminal" "$output" "exit code: 3"
+	# Nothing ever writes into the pipe: the opening of this camera does not return
+	mkfifo "$T/hanging.mp4"
+	write_config "$T/hanging.mp4"
+	"$HOWDY" add -y -- "hanging" > /dev/null 2>&1 &
+	hanging=$!
+	# Until it takes SIGTERM itself, which it does right before it opens the camera
+	for _ in $(seq 150); do
+		caught="$(awk '/^SigCgt:/ { print $2 }' "/proc/$hanging/status" 2> /dev/null)"
+		((0x${caught:-0} & 0x4000)) && break
+		sleep 0.2
+	done
+	sleep 1
+	expect "a camera that hangs holds howdy add up" "$(kill -0 "$hanging" 2> /dev/null && echo running || echo ended)" running
+	started=$SECONDS
+	kill -TERM "$hanging"
+	( sleep 20; kill -KILL "$hanging" 2> /dev/null ) &
+	watchdog=$!
+	code=0
+	wait "$hanging" || code=$?
+	kill "$watchdog" 2> /dev/null || true
+	expect "SIGTERM ends it all the same, by SIGALRM" "$code" 142
+	expect "soon" "$([ $((SECONDS - started)) -le 10 ] && echo yes || echo "$((SECONDS - started)) s")" yes
+	write_config "$T/single.mp4"
 	run xvfb-run -a "$TEST_DIR/dialog_check.sh" cancel "$T/enroll_test"
 	expect_contains "the enrollment reports the cancellation" "$output" "exit code: 1"
 	run xvfb-run -a "$TEST_DIR/dialog_check.sh" escape "$T/enroll_test"

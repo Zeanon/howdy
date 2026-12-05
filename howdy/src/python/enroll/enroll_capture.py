@@ -152,6 +152,7 @@ def capture_guided_samples(
 	rotate=0,
 	identical_threshold=0.9975,
 	sudden_change_threshold=0.9,
+	stop_requested=None,
 ):
 	import gi
 	import cv2
@@ -513,6 +514,10 @@ def capture_guided_samples(
 
 	def update_ui():
 		nonlocal latest_frame
+
+		# Ends the capture as Cancel does
+		if stop_requested is not None and stop_requested():
+			abort()
 
 		with frame_lock:
 			current = latest_frame

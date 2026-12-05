@@ -108,7 +108,8 @@ int run_add(const Options& options) {
 		throw CliError(problem);
 	}
 
-	// Set up video_capture
+	// Set up video_capture. Declared first, so that the camera is released before it ends
+	DeferredTermination termination;
 	std::unique_ptr<VideoCapture> video_capture;
 	try {
 		video_capture = std::make_unique<VideoCapture>(config);
@@ -135,6 +136,7 @@ int run_add(const Options& options) {
 		settings.rotate = static_cast<int>(config.get_int("video", "rotate"));
 		settings.identical_threshold = config.get_float("face_authentication", "identical_threshold") / 100;
 		settings.sudden_change_threshold = config.get_float("face_authentication", "sudden_change_threshold") / 100;
+		settings.stop_requested = [] { return DeferredTermination::requested(); };
 		samples = capture_guided_samples(settings);
 	} catch (const EnrollCancelled&) {
 		throw CliCancelled();
@@ -144,6 +146,11 @@ int run_add(const Options& options) {
 
 	// Release the camera right away
 	video_capture.reset();
+	termination.restore();
+	// Ctrl+C after the last sample: the user wants no model. SIGTERM is taken as Cancel is, which keeps it then
+	if (DeferredTermination::interrupted()) {
+		throw CliCancelled();
+	}
 
 	if (samples.empty()) {
 		throw CliError(S("No samples captured, aborting"));

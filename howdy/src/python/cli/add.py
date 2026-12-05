@@ -7,6 +7,7 @@ import json
 import time
 import asyncio
 import builtins
+import contextlib
 import threading
 
 from ..i18n import S  # type: ignore
@@ -23,6 +24,7 @@ from .. import enroll_capture  # type: ignore
 from .list import list_models
 from .auth import check_authorization
 from ..recorders.video_capture import VideoCapture, NoDeviceException
+from ..termination import DeferredTermination  # type: ignore
 
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType
@@ -46,7 +48,9 @@ def exit(reason):
 
 def say(line):
 	if not builtins.howdy_args.gui:
-		print(line)
+		# The terminal can be gone (SIGHUP), the camera is still to be released
+		with contextlib.suppress(OSError):
+			print(line)
 
 
 async def send_model(bus, model):
@@ -275,6 +279,9 @@ async def _run(dialog=None, cancelled=None):
 		# Prepare the metadata for insertion
 		insert_model = {"time": int(time.time()), "label": label, "data": []}
 
+		# The window GUI has signals of its own
+		termination = None if builtins.howdy_args.gui else DeferredTermination()
+
 		# Set up video_capture
 		try:
 			video_capture = while_loading(
@@ -299,6 +306,7 @@ async def _run(dialog=None, cancelled=None):
 				pose_predictor=pose_predictor,
 				dark_threshold=dark_threshold,
 				dialog=dialog,
+				stop_requested=termination and termination.requested.is_set,
 				rotate=config.getint("video", "rotate"),
 				identical_threshold=config.getfloat(
 					"face_authentication", "identical_threshold"
@@ -317,6 +325,13 @@ async def _run(dialog=None, cancelled=None):
 			# A camera that is still being read is released when that has ended
 			if not getattr(video_capture, "still_reading", False):
 				video_capture.release()
+			if termination is not None:
+				termination.restore()
+
+		# Ctrl+C after the last sample: the user wants no model. SIGTERM is taken as
+		# Cancel is, which keeps it then
+		if termination is not None and termination.interrupted.is_set():
+			exit(enroll_helper.EnrollCancelled())
 
 		if not samples:
 			reason = S("No samples captured, aborting")

@@ -626,7 +626,7 @@ if need_py
 		py_top += 'src/python/common/exit_codes.py'
 	endif
 	if need_py_cli
-		py_top += 'src/python/common/model_limits.py'
+		py_top += ['src/python/common/model_limits.py', 'src/python/common/termination.py']
 	endif
 	# The checks who calls a daemon, also used by the polkit check of the cli package
 	if need_py_auth or need_py_management or need_py_cli

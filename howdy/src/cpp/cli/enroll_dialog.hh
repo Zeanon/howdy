@@ -51,6 +51,8 @@ struct EnrollSettings {
 	double sudden_change_threshold = 0.9;
 	// The window of show_enroll_notice(), the capture goes on in it and destroys it. A new one if null.
 	GtkWidget* notice = nullptr;
+	// Asked in the thread of the dialog while it runs: true ends the capture as Cancel does. May be empty.
+	std::function<bool()> stop_requested{};
 };
 
 // Shows the window of the capture with what is about to happen, for while the face recognition is loaded
