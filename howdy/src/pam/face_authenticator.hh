@@ -72,6 +72,8 @@ class FaceAuthenticator {
 	bool daemon_lost_ = false;
 	// start_authentication() failed because the daemon could not be reached, not because it said no
 	bool daemon_unreachable_ = false;
+	// The daemon takes no request, the computer goes to sleep
+	bool daemon_sleeping_ = false;
 	bool request_started_ = false;
 	// CancelAuthentication was not answered in time: the daemon is stuck, nothing else is asked of it
 	bool daemon_stuck_ = false;

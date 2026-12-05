@@ -466,7 +466,7 @@ int AuthenticationService::method_start(sd_bus_message* message, void* userdata,
 		}
 		// No camera is opened on the way to sleep, the client asks again
 		if (has_model && self->sleeping_) {
-			return sd_bus_error_set(ret_error, "org.howdy.Authentication.Busy", "The computer goes to sleep");
+			return sd_bus_error_set(ret_error, "org.howdy.Authentication.Sleeping", "The computer goes to sleep");
 		}
 		if (has_model && self->active_request_.has_value()) {
 			if (!trusted) {

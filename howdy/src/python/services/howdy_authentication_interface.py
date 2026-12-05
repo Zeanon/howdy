@@ -1130,7 +1130,7 @@ class AuthenticationInterface(ServiceInterface):
 			# No camera is opened on the way to sleep, the client asks again
 			if has_model and self.sleeping:
 				raise DBusError(
-					"org.howdy.Authentication.Busy",
+					"org.howdy.Authentication.Sleeping",
 					"The computer goes to sleep",
 				)
 			if has_model and self.active_request is not None:

@@ -323,7 +323,51 @@ DAEMON_PID=$BACKGROUND_PID
 wait "$pam_pid"
 OUT=$(cat "$T/pam_background.out")
 expect "lost after a long scan: the face authenticates" "$(result_of)" 0
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+
+# Lost a second time, more than 20 s after the first one, with short requests that have come to their end
+# between the two (a lock screen with unlimited tries): that one is made again as well
+echo "auth required $PAM_DIR/pam_howdy.so face-auth:max-tries=-1 global-timeout=90" > "$CONFDIR/howdy-test"
+run_pam_in_background
+sleep 1
+stop_daemon
+start_background "$T/daemon"
+DAEMON_PID=$BACKGROUND_PID
+sleep 25
+stop_daemon
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+start_background "$T/daemon"
+DAEMON_PID=$BACKGROUND_PID
+wait "$pam_pid"
+OUT=$(cat "$T/pam_background.out")
+expect "lost a second time: the face authenticates" "$(result_of)" 0
 echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
+
+echo "--- the computer goes to sleep"
+# The daemon takes no request until the computer is awake again. That is waited for longer than for another
+# authentication (5 s). fake_logind1.py is logind here, the daemon is started anew so that it takes its lock
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py"
+LOGIND_PID=$BACKGROUND_PID
+wait_for_name org.freedesktop.login1
+stop_daemon
+start_background "$T/daemon"
+DAEMON_PID=$BACKGROUND_PID
+wait_for_name org.boltgolt.howdy.authentication
+logind() {
+	busctl --address="$ADDR" call org.freedesktop.login1 /org/freedesktop/login1 org.howdy.Test "$@" > /dev/null
+}
+logind Sleep b true
+sleep 0.5
+run_pam_in_background
+sleep 8
+expect "on the way to sleep: the module waits" "$(kill -0 "$pam_pid" 2> /dev/null && echo yes || echo no)" yes
+logind Sleep b false
+wait "$pam_pid"
+OUT=$(cat "$T/pam_background.out")
+expect "awake again: the face authenticates" "$(result_of)" 0
+kill "$LOGIND_PID"
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
 

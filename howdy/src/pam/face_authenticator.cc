@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <security/pam_ext.h>
 #include <string>
 #include <syslog.h>
@@ -260,6 +261,10 @@ bool FaceAuthenticator::start_authentication(std::chrono::steady_clock::time_poi
 	if (state.failed) {
 		if (state.error_name == "org.howdy.Authentication.Busy") {
 			result_ = Result::Busy;
+		} else if (state.error_name == "org.howdy.Authentication.Sleeping") {
+			// Busy too, but waited for longer, see start_authentication_waiting()
+			result_ = Result::Busy;
+			daemon_sleeping_ = true;
 		} else if (state.error_name == "org.howdy.Authentication.InvalidUser") {
 			result_ = Result::InvalidUser;
 		} else {
@@ -279,9 +284,12 @@ bool FaceAuthenticator::start_authentication(std::chrono::steady_clock::time_poi
 
 bool FaceAuthenticator::start_authentication_waiting(std::chrono::steady_clock::time_point deadline) {
 	bool announced = false;
-	const auto busy_deadline = std::chrono::steady_clock::now() + BUSY_TIMEOUT;
+	auto busy_deadline = std::chrono::steady_clock::now() + BUSY_TIMEOUT;
+	// Set by the first answer of a daemon whose computer goes to sleep
+	std::optional<std::chrono::steady_clock::time_point> sleep_deadline;
 	for (;;) {
 		daemon_unreachable_ = false;
+		daemon_sleeping_ = false;
 		if (start_authentication(deadline)) {
 			// A daemon that was reported gone before this request is the one that answered it
 			daemon_lost_ = false;
@@ -290,17 +298,30 @@ bool FaceAuthenticator::start_authentication_waiting(std::chrono::steady_clock::
 			return true;
 		}
 		const auto now = std::chrono::steady_clock::now();
-		const bool busy = result_ == Result::Busy && now < busy_deadline;
+		// Until the computer is awake again, which can take longer than another authentication does. What is
+		// busy after that gets its own time
+		if (daemon_sleeping_) {
+			if (!sleep_deadline.has_value()) {
+				sleep_deadline = now + RECONNECT_TIMEOUT;
+			}
+			busy_deadline = now + BUSY_TIMEOUT;
+			deadline = std::max(deadline, busy_deadline);
+		}
+		const bool sleeping = daemon_sleeping_ && now < sleep_deadline.value_or(now);
+		const bool busy = !daemon_sleeping_ && result_ == Result::Busy && now < busy_deadline;
 		if (cancelled_) {
 			result_ = Result::Cancelled;
 			return false;
 		}
-		if ((!daemon_unreachable_ && !busy) || now >= deadline) {
+		if (!sleeping && ((!daemon_unreachable_ && !busy) || now >= deadline)) {
 			return false;
 		}
 		if (!announced) {
 			announced = true;
-			howdy_log(LOG_NOTICE, busy ? "Face: the daemon is busy, waiting for it" : "Face: the daemon is not there, waiting for it");
+			howdy_log(
+				LOG_NOTICE, sleeping ? "Face: the computer goes to sleep, waiting for it"
+							: busy	 ? "Face: the daemon is busy, waiting for it"
+									 : "Face: the daemon is not there, waiting for it");
 		}
 		sleep_unless_cancelled(RECONNECT_INTERVAL);
 	}
@@ -471,8 +492,8 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 		return result_;
 	}
 
-	// How long a daemon that is not there is waited for, counted from the start and again from the loss of a
-	// request
+	// How long a daemon that is not there is waited for, counted from the start, from the end of a request and
+	// from the loss of one
 	auto reconnect_deadline = std::chrono::steady_clock::now() + RECONNECT_TIMEOUT;
 	bool lost_before = false;
 	int retries = 0;
@@ -490,7 +511,13 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 
 		// The daemon went away during the request (it is restarted, after an update for example):
 		// a new request, as long as it is back in time, and this is not one of the tries
-		if ((result_ == Result::Disconnected || result_ == Result::UnknownRequest) && !cancelled_) {
+		const bool lost = result_ == Result::Disconnected || result_ == Result::UnknownRequest;
+		// The request has come to its end: what happens to the daemon after it is counted anew
+		if (!lost) {
+			lost_before = false;
+			reconnect_deadline = std::chrono::steady_clock::now() + RECONNECT_TIMEOUT;
+		}
+		if (lost && !cancelled_) {
 			// The time is counted anew for the first loss and after a request that has lasted (the computer
 			// goes to sleep during a long scan). A daemon that is lost over and over is given up in the end
 			const auto now = std::chrono::steady_clock::now();

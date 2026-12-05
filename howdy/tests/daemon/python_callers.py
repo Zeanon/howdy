@@ -345,6 +345,13 @@ async def authentication():
 		"org.howdy.Authentication.Busy",
 	)
 	INTERFACE.active_request = None
+	INTERFACE.sleeping = True
+	check(
+		"on the way to sleep: a refusal of its own",
+		await as_caller(":daemon", "StartAuthentication", "root", []),
+		"org.howdy.Authentication.Sleeping",
+	)
+	INTERFACE.sleeping = False
 
 	# Nobody can ask again and again, the cooldown applies to a user without a model, too
 	nobody = pwd.getpwnam("nobody").pw_uid
