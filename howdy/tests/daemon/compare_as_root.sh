@@ -92,16 +92,38 @@ if [ "$DAEMON_ONLY" != 1 ] && [ "$HAS_XVFB" = 1 ]; then
 	# (a file that can not be read yet: root reads every file, so it is empty at first)
 	: > "$T/busy.mp4"
 	write_config "$T/busy.mp4"
-	( sleep 2; cp "$T/still.mp4" "$T/busy.mp4" ) &
+	# It is freed when howdy says that it waits: how long the models take to load does not matter then
+	: > "$T/busy.log"
+	(
+		for _ in $(seq 120); do
+			grep -q "Waiting for the camera" "$T/busy.log" && break
+			sleep 0.1
+		done
+		cp "$T/still.mp4" "$T/busy.mp4"
+	) &
 	freeing=$!
-	run xvfb-run -a timeout 12 "$HOWDY" -U "$USER_NAME" test
+	# (line by line: the message has to be in the file while howdy waits)
+	code=0
+	PYTHONUNBUFFERED=1 xvfb-run -a timeout 12 stdbuf -oL "$HOWDY" -U "$USER_NAME" test > "$T/busy.log" 2>&1 || code=$?
+	output="$(< "$T/busy.log")"
 	expect_contains "test waits for a camera that is busy" "$output" "Waiting for the camera"
 	expect_contains "and opens it when it is free" "$output" "Opening a window with a test feed"
 	wait "$freeing"
+	# How long the models take to load is not known, so it is compared with a camera that stays busy: that
+	# run loads the same and then waits (5 s) before it gives up
+	now_ms() { date +%s%3N; }
+	: > "$T/busy.mp4"
+	write_config "$T/busy.mp4"
+	started="$(now_ms)"
+	run xvfb-run -a timeout 20 "$HOWDY" -U "$USER_NAME" test
+	waited=$(($(now_ms) - started))
+	expect "a camera that stays busy is given up" "$code" 13
 	write_config /dev/does-not-exist
-	started=$SECONDS
-	run xvfb-run -a timeout 12 "$HOWDY" -U "$USER_NAME" test
+	started="$(now_ms)"
+	run xvfb-run -a timeout 20 "$HOWDY" -U "$USER_NAME" test
+	failed_after=$(($(now_ms) - started))
 	expect_missing "a camera that does not exist is not waited for" "$output" "Waiting for the camera"
-	if [ $((SECONDS - started)) -lt 4 ]; then echo "PASS  and it fails at once ($((SECONDS - started)) s)"; else echo "FAIL  it took $((SECONDS - started)) s"; failed=1; fi
+	expect "and it is an error of the camera" "$code" 13
+	if [ $((waited - failed_after)) -ge 3000 ]; then echo "PASS  and it fails at once ($failed_after ms, busy: $waited ms)"; else echo "FAIL  it took $failed_after ms, a busy one $waited ms"; failed=1; fi
 	write_config "$T/still.mp4"
 fi
