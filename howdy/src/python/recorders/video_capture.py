@@ -4,6 +4,7 @@
 # Import required modules
 import os
 import cv2
+import threading
 
 import numpy as np
 
@@ -62,6 +63,9 @@ class VideoCapture:
 		# The frame height
 		self.fh = None
 		self.original_brightness = None
+		# The camera and released: it can be released from another thread than the one that reads
+		self.access = threading.Lock()
+		self.released = False
 		self._create_reader()
 
 		# Request a frame to wake the camera up
@@ -79,14 +83,25 @@ class VideoCapture:
 
 	def release(self):
 		"""
-		Release cameras
+		Release cameras. Also from another thread than the one that reads: it waits for a
+		frame that is being read, no frame is read afterwards
 		"""
 		if self is not None:
-			if self.original_brightness is not None:
-				self.internal.set(cv2.CAP_PROP_BRIGHTNESS, self.original_brightness)
-			self.internal.release()
+			with self.access:
+				if self.released:
+					return
+				self.released = True
+				if self.original_brightness is not None:
+					self.internal.set(cv2.CAP_PROP_BRIGHTNESS, self.original_brightness)
+				self.internal.release()
 
 	def read_frame(self):
+		with self.access:
+			if self.released:
+				raise NoDeviceException("The camera is released already")
+			return self._read_frame()
+
+	def _read_frame(self):
 		"""
 		Reads a frame, returns the frame and an attempted grayscale conversion of
 		the frame in a tuple:

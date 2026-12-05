@@ -393,6 +393,7 @@ VideoCapture::~VideoCapture() {
 }
 
 void VideoCapture::release() {
+	const std::lock_guard<std::mutex> lock(access_);
 	if (released_ || !internal_) {
 		return;
 	}
@@ -404,6 +405,10 @@ void VideoCapture::release() {
 }
 
 std::pair<cv::Mat, cv::Mat> VideoCapture::read_frame() {
+	const std::lock_guard<std::mutex> lock(access_);
+	if (released_) {
+		throw NoDeviceException("The camera is released already");
+	}
 	if (exposure_ != -1) {
 		// For a strange reason on some cameras (e.g. Lenovo X1E) setting manual
 		// exposure works only after a couple frames are captured and even after a

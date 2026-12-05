@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -49,9 +50,17 @@ class VideoCapture {
 	// Returns (color frame, grayscale frame).
 	std::pair<cv::Mat, cv::Mat> read_frame();
 
+	// Also from another thread than the one that reads: it waits for a frame that is being read, no frame
+	// is read afterwards
 	void release();
 
+	[[nodiscard]] bool released() const {
+		const std::lock_guard<std::mutex> lock(access_);
+		return released_;
+	}
+
 	[[nodiscard]] double get(int prop) const {
+		const std::lock_guard<std::mutex> lock(access_);
 		return internal_->get(prop);
 	}
 
@@ -64,6 +73,8 @@ class VideoCapture {
 	long exposure_ = -1;
 	std::optional<double> original_brightness_;
 	bool released_ = false;
+	// The camera and released_
+	mutable std::mutex access_;
 };
 
 } // namespace howdy
