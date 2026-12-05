@@ -27,5 +27,3 @@ session		required														pam_limits.so
 session		required														pam_env.so readenv=1
 session		required														pam_env.so readenv=1 envfile=/etc/default/locale
 @include common-session
-
-password	required														@pamdir@/pam_howdy.so password=false fingerprint:timeout=-1 face-auth:show-auth-popup=false quiet

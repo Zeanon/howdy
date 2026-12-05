@@ -19,7 +19,8 @@ session	required											pam_env.so readenv=1 user_readenv=0
 session	required											pam_env.so readenv=1 envfile=/etc/default/locale user_readenv=0
 
 # password: Howdy asks for it whatever its config says, a refusal skips pam_unix here
-auth		[success=2 conv_err=1 auth_err=1 maxtries=1 default=ignore]	@pamdir@/pam_howdy.so workaround=native password
+# password:nullok: an empty password counts there as for pam_unix below
+auth		[success=2 conv_err=1 auth_err=1 maxtries=1 default=ignore]	@pamdir@/pam_howdy.so workaround=native password password:nullok
 auth		[success=1 default=ignore]									pam_unix.so nullok try_first_pass
 auth		requisite													pam_deny.so
 auth		required													pam_permit.so
