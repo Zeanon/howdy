@@ -35,7 +35,8 @@ install_group() {
             *) if [ -f "/etc/pam.d/$name" ]; then back_up "/etc/pam.d/$name" || exit 1; fi ;;
         esac
         # (cp would keep the mode of a file that is there)
-        install -m 644 "bin/$name" "/etc/pam.d/$name" && echo "Installed the $name pam file"
+        install -m 644 "bin/$name" "/etc/pam.d/$name" || exit 1
+        echo "Installed the $name pam file"
     done
     echo
 }

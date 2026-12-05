@@ -2,12 +2,13 @@
 
 # Howdy PAM config for polkit. As for sudo a refusal of Howdy ends the attempt, and common-auth is not
 # included: with Howdy enabled there it would scan a second time
-auth		[success=2 conv_err=1 auth_err=1 maxtries=1 default=ignore]	@pamdir@/pam_howdy.so workaround=native blank-lines=false verbose=false
-auth		[success=1 default=ignore]									pam_unix.so nullok_secure try_first_pass
+# password: Howdy asks for it whatever its config says, a refusal skips pam_unix here
+auth		[success=2 conv_err=1 auth_err=1 maxtries=1 default=ignore]	@pamdir@/pam_howdy.so workaround=native password blank-lines=false verbose=false
+auth		[success=1 default=ignore]									pam_unix.so nullok try_first_pass
 auth		requisite													pam_deny.so
 auth		required													pam_permit.so
 
 @include common-account
 @include common-password
-session	required															pam_env.so readenv=1 user_readenv=0
+session	required														pam_env.so readenv=1 user_readenv=0
 @include common-session-noninteractive
