@@ -415,6 +415,31 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	return status;
 }
 
+void Authenticator::reload_models() {
+	if (!use_openvino_) {
+		return;
+	}
+	const auto started = Clock::now();
+	{
+		const std::lock_guard<std::mutex> lock(models_mutex_);
+		log(LOG_INFO, "The computer has woken up, the OpenVINO context and the models are loaded anew");
+		backend_.reset();
+#ifdef HOWDY_WITH_OPENVINO
+		spoof_detector_.reset();
+		spoof_detector_flir_.reset();
+		// Only now: no model is alive any more
+		reset_openvino_core();
+#endif
+		model_options_.reset();
+	}
+	// Without models the last try has failed, so this loads them. If it fails the next request tries again
+	if (load_if_needed(false)) {
+		log(LOG_INFO, std::format("The models are ready again after {:.2f}s", std::chrono::duration<double>(Clock::now() - started).count()));
+	} else {
+		log(LOG_WARNING, "The models could not be loaded anew, the next request tries again");
+	}
+}
+
 void Authenticator::discard_failed_models() {
 	if (!models_used_) {
 		return;

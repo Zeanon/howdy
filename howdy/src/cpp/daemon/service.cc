@@ -255,9 +255,22 @@ void AuthenticationService::worker_loop() {
 		std::string request_id;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
-			wakeup_.wait(lock, [this] { return stopping_ || pending_ != nullptr; });
+			wakeup_.wait(lock, [this] { return stopping_ || pending_ != nullptr || reload_models_; });
 			if (stopping_) {
 				return;
+			}
+			if (reload_models_) {
+				reload_models_ = false;
+				lock.unlock();
+				// Before the request that waits: its models would be the stale ones
+				try {
+					authenticator_.reload_models();
+				} catch (const std::exception& exc) {
+					log(LOG_ERR, std::string("Loading the models anew failed: ") + exc.what());
+				} catch (...) {
+					log(LOG_ERR, "Loading the models anew failed");
+				}
+				continue;
 			}
 			request = std::move(pending_);
 			pending_.reset();
@@ -309,8 +322,12 @@ bool AuthenticationService::interrupt_for_sleep(std::chrono::milliseconds wait) 
 }
 
 void AuthenticationService::resume() {
-	const std::lock_guard<std::mutex> lock(mutex_);
-	sleeping_ = false;
+	{
+		const std::lock_guard<std::mutex> lock(mutex_);
+		sleeping_ = false;
+		reload_models_ = true;
+	}
+	wakeup_.notify_all();
 }
 
 void AuthenticationService::purge_finished() {

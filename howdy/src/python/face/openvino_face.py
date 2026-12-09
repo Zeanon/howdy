@@ -63,6 +63,14 @@ def _cache_dir():
 	return os.path.join(home, ".cache", "howdy", "openvino")
 
 
+def reset_core():
+	"""Drop the OpenVINO context, the next model that is loaded makes a new one. A device can
+	lose what was loaded onto it while the computer sleeps. No model may be alive when it is
+	called."""
+	global _core
+	_core = None
+
+
 def _get_core(user=None):
 	global _core
 	if _core is None:

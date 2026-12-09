@@ -136,6 +136,10 @@ class Authenticator {
 	// loaded first, NotInitialized if that fails
 	Status authenticate(const std::string& username, const std::vector<std::string>& args, const RequestControl& control);
 
+	// The computer has woken up: what was loaded onto a device (a GPU) may be gone, so the OpenVINO context
+	// and the models are made anew, now and not only when the next request needs them
+	void reload_models();
+
 	// Called for every request, the one place where the config file is compared
 	[[nodiscard]] Preview preview(const std::string& username) const;
 

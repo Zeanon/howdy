@@ -275,6 +275,27 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU \
 		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false
 	E "openvino genuine face" SUCCESS
+	# The OpenVINO context and the models are made anew when the computer wakes up: a GPU can lose what was
+	# loaded onto it while it sleeps
+	"$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py" > "$T/logind.log" 2>&1 &
+	LOGIND=$!
+	wait_for_name org.freedesktop.login1
+	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU \
+		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false
+	sleep 0.5
+	E "openvino genuine face, before the computer sleeps" SUCCESS
+	logind Sleep b true > /dev/null
+	sleep 1
+	logind Sleep b false > /dev/null
+	for _ in $(seq 100); do
+		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+		[[ "$daemon_log" == *"The models are ready again after "* ]] && break
+		sleep 0.2
+	done
+	expect_contains "awake: the models are made anew" "$daemon_log" "The computer has woken up, the OpenVINO context and the models are loaded anew"
+	E "openvino genuine face, after the computer woke up" SUCCESS
+	kill "$LOGIND"
+	wait "$LOGIND" 2> /dev/null || true
 	# A face that does not move but has the noise of a camera is no nod and no shake, the stamp waits
 	# (the stamp waits for exactly one face, the picture shows two people)
 	"$HOWDY_PYTHON" -I "$TEST_DIR/crop_face.py" "$T/openvino.json" "$IMG_DIR/2008_001009.jpg" "$T/single.jpg"

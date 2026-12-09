@@ -590,6 +590,42 @@ class HowdyAuthenticator:
 						self.auth_ui.Close(self.ui_uid)
 						self.ui_uid = None
 
+	def reload_models(self):
+		"""The computer has woken up: what was loaded onto a device (a GPU) may be gone, so the
+		OpenVINO context and the models are made anew, now and not only when the next
+		request needs them"""
+		if not getattr(self, "use_openvino", False):
+			return
+		with self._models_lock:
+			syslog.syslog(
+				syslog.LOG_INFO,
+				"The computer has woken up, the OpenVINO context and the models are loaded anew",
+			)
+			close_detector = getattr(self.face_detector, "close", None)
+			if close_detector is not None:
+				close_detector()
+			self.face_encoder = None
+			self.face_detector = None
+			self.pose_predictor = None
+			self.spoof_detector = None
+			self.spoof_detector_flir = None
+			self.micromotion_detector = None
+			from . import openvino_face  # type: ignore
+
+			# Only now: no model is alive any more
+			openvino_face.reset_core()
+			self._model_options = None
+			self._initialized = False
+		# Without models the last try has failed, so this loads them. If it fails the next
+		# request tries again
+		if self._load_if_needed(False):
+			syslog.syslog(syslog.LOG_INFO, "The models are ready again")
+		else:
+			syslog.syslog(
+				syslog.LOG_WARNING,
+				"The models could not be loaded anew, the next request tries again",
+			)
+
 	def _discard_failed_models(self):
 		"""After an error of the face recognition the next authentication loads the
 		models anew. A GPU can lose what was loaded onto it, while the computer sleeps for
@@ -1327,6 +1363,8 @@ class AuthenticationInterface(ServiceInterface):
 		if not sleeping:
 			with self.lock:
 				self.sleeping = False
+			# On the thread of the scans, behind one that may have started
+			self.executor.submit(self._reload_models)
 			await self.take_sleep_lock()
 			return
 		self.interrupt_for_sleep()
@@ -1340,6 +1378,13 @@ class AuthenticationInterface(ServiceInterface):
 			)
 		# Now the computer can go to sleep
 		self.release_sleep_lock()
+
+	def _reload_models(self):
+		try:
+			self.authenticator.reload_models()
+		except Exception:
+			syslog.syslog(syslog.LOG_ERR, "Loading the models anew failed")
+			syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
 
 	def interrupt_for_sleep(self):
 		"""A running authentication is cancelled and forgotten, its client starts a new

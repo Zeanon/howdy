@@ -541,11 +541,60 @@ async def sleeping():
 	)
 	check("and the lock is released", os.read(read_end, 1), b"")
 	os.close(read_end)
+	jobs = []
+	interface.executor = types.SimpleNamespace(submit=jobs.append)
 	await interface.prepare_for_sleep(":root", False)
 	check("awake: requests are taken again", interface.sleeping, False)
+	check(
+		"and the models are made anew on the thread of the scans",
+		[job.__name__ for job in jobs],
+		["_reload_models"],
+	)
 
 
 asyncio.run(sleeping())
+
+# The authenticator makes the OpenVINO context and the models anew: they are dropped, the config
+# is applied again
+from howdy import openvino_face as reload_face  # noqa: E402
+
+
+def reloaded(use_openvino):
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._models_lock = threading.Lock()
+	authenticator.use_openvino = use_openvino
+	authenticator.face_detector = authenticator.face_encoder = object()
+	authenticator.spoof_detector = authenticator.pose_predictor = object()
+	authenticator.spoof_detector_flir = authenticator.micromotion_detector = object()
+	authenticator._model_options = ("options",)
+	authenticator._initialized = True
+	events = []
+	authenticator._load_if_needed = lambda changed: events.append(("load", changed))
+	original = reload_face.reset_core
+	reload_face.reset_core = lambda: events.append(("core", None))
+	try:
+		authenticator.reload_models()
+	finally:
+		reload_face.reset_core = original
+	return (
+		events,
+		authenticator.face_detector,
+		authenticator.spoof_detector,
+		authenticator._model_options,
+		authenticator._initialized,
+	)
+
+
+check(
+	"after a wakeup the context is dropped, then the models are loaded",
+	reloaded(True),
+	([("core", None), ("load", False)], None, None, None, False),
+)
+check(
+	"without OpenVINO nothing is dropped",
+	reloaded(False)[0],
+	[],
+)
 
 print("--- management daemon")
 

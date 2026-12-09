@@ -35,6 +35,10 @@ class OpenVINOModel {
 // model is loaded.
 void set_openvino_cache_dir(const std::string& directory);
 
+// Drop the OpenVINO context, the next model that is loaded makes a new one. A device can lose what was
+// loaded onto it while the computer sleeps. No model may be alive when it is called.
+void reset_openvino_core();
+
 std::unique_ptr<FaceBackend> create_openvino_backend(const std::string& device, bool with_landmarks);
 
 // anti-spoofing-480: spoof probability of the centered square crop of the

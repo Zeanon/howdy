@@ -31,10 +31,24 @@ std::string& cache_dir_override() {
 	return directory;
 }
 
-ov::Core& core() {
+// The one context of OpenVINO, with the plugins and what they hold on the devices
+std::mutex& core_mutex() {
+	static std::mutex mutex;
+	return mutex;
+}
+
+// A raw pointer that no destructor of a static frees: at the end of the process the plugins are not
+// unloaded, after the libraries of the devices (OpenCL, Level Zero) have done their own cleanup. Only
+// reset_openvino_core() frees it.
+ov::Core*& core_instance() {
 	static ov::Core* instance = nullptr;
-	static std::once_flag once;
-	std::call_once(once, [] {
+	return instance;
+}
+
+ov::Core& core() {
+	const std::lock_guard<std::mutex> lock(core_mutex());
+	auto& instance = core_instance();
+	if (!instance) {
 		const std::filesystem::path cache_dir(cache_dir_override().empty() ? std::string(paths::OPENVINO_CACHE_DIR) : cache_dir_override());
 		std::error_code ec;
 		if (std::filesystem::create_directories(cache_dir, ec)) {
@@ -47,9 +61,9 @@ ov::Core& core() {
 			setenv(variable, (cache_dir / name).c_str(), 0);
 		}
 
-		instance = new ov::Core(); // NOLINT(cppcoreguidelines-owning-memory): lives for the whole process
+		instance = new ov::Core(); // NOLINT(cppcoreguidelines-owning-memory): lives until reset_openvino_core() or the end of the process
 		instance->set_property(ov::cache_dir(cache_dir.string()));
-	});
+	}
 	return *instance;
 }
 
@@ -268,6 +282,13 @@ std::vector<float> OpenVINOModel::infer(const std::vector<float>& input) {
 
 void set_openvino_cache_dir(const std::string& directory) {
 	cache_dir_override() = directory;
+}
+
+void reset_openvino_core() {
+	const std::lock_guard<std::mutex> lock(core_mutex());
+	auto& instance = core_instance();
+	delete instance; // NOLINT(cppcoreguidelines-owning-memory)
+	instance = nullptr;
 }
 
 std::unique_ptr<FaceBackend> create_openvino_backend(const std::string& device, bool with_landmarks) {

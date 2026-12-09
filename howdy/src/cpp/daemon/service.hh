@@ -113,7 +113,7 @@ class AuthenticationService {
 	// is released before and the client starts a new request, and until resume() no new one is taken.
 	// Waits until the worker is done with it, but at most `wait`. Returns whether it is.
 	bool interrupt_for_sleep(std::chrono::milliseconds wait);
-	// The computer is awake again
+	// The computer is awake again. The worker loads the models anew before it takes the next request
 	void resume();
 
   private:
@@ -170,6 +170,8 @@ class AuthenticationService {
 	std::condition_variable idle_;
 	// Between interrupt_for_sleep() and resume()
 	bool sleeping_ = false;
+	// Set by resume(), the worker makes the models anew
+	bool reload_models_ = false;
 	std::map<std::string, std::shared_ptr<Request>> requests_;
 	// A caller without privileges can only start a new authentication after this time, so it
 	// can not keep the camera busy for everybody else
