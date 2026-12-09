@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import types
+from unittest import mock
 
 SOURCE_DIR, WORK_DIR = sys.argv[1:3]
 
@@ -556,6 +557,15 @@ asyncio.run(sleeping())
 
 # The authenticator makes the OpenVINO context and the models anew: they are dropped, the config
 # is applied again
+# openvino_face imports dlib when it is loaded, which the CI does not have. A stand-in for the
+# import, nothing here calls it, and sys.modules is as before afterwards
+try:
+	import dlib  # noqa: F401
+except ImportError:
+	stand_in = types.ModuleType("dlib")
+	stand_in.rectangle = object
+	with mock.patch.dict(sys.modules, {"dlib": stand_in}):
+		importlib.import_module("howdy.openvino_face")
 from howdy import openvino_face as reload_face  # noqa: E402
 
 
@@ -2025,7 +2035,6 @@ finally:
 		sys.modules["dlib"] = installed_dlib
 
 print("--- howdy add with the CNN detector of dlib")
-from unittest import mock  # noqa: E402
 
 from howdy import enroll_capture  # noqa: E402
 
