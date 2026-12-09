@@ -281,6 +281,12 @@ endif
 
 # The face recognition, used by the authentication daemon and the cli
 native_rpath = ''
+install_native_rpath = ''
+# Where the programs find the OpenVINO libraries once they are installed (links to those of the wheel)
+openvino_runtime_dir = get_option('openvino_runtime_dir') != '' ? get_option('openvino_runtime_dir') : installdir / 'OpenVINO'
+npu_driver_dir = get_option('npu_driver_dir')
+# Whether the links of the driver of the NPU are made, the service override then has the lines for it
+npu_in_runtime_dir = false
 if build_auth_daemon or build_cli
 	opencv = dependency(
 		'opencv4',
@@ -295,6 +301,7 @@ if build_auth_daemon or build_cli
 	# headers and the shared libraries.
 	fs = import('fs')
 	native_rpath = ''
+	install_native_rpath = ''
 	openvino = dependency('', required: false)
 	if not get_option('openvino').disabled()
 		message('Searching for the OpenVINO runtime')
@@ -315,7 +322,7 @@ if build_auth_daemon or build_cli
 			openvino_probe = run_command(
 				py, '-I', '-c',
 				'\n'.join([
-					'import glob, importlib.util, os, re',
+					'import glob, importlib.util, os, re, sys',
 					'spec = importlib.util.find_spec("openvino")',
 					'if spec is None or not spec.submodule_search_locations: raise SystemExit(1)',
 					'root = list(spec.submodule_search_locations)[0]',
@@ -323,11 +330,24 @@ if build_auth_daemon or build_cli
 					'			  if re.fullmatch(r"libopenvino\\.so(\\.\\d+)*", os.path.basename(l)))',
 					'print(os.path.join(root, "include"))',
 					'print(libs[0])',
+					'# What goes into the runtime directory: every library of the wheel, then the ones of the NPU driver,',
+					'# which replace the wheel files of the same name (the plugin looks for its compiler next to itself)',
+					'links = {}',
+					'for l in sorted(glob.glob(os.path.join(root, "libs", "lib*.so*"))):',
+					'	links[os.path.basename(l)] = l',
+					'npu = sys.argv[1] if len(sys.argv) > 1 else ""',
+					'if npu:',
+					'	for pattern in ("libopenvino_intel_npu_compiler*.so", "libze_intel_npu.so*"):',
+					'		for l in sorted(glob.glob(os.path.join(npu, pattern))):',
+					'			links[os.path.basename(l)] = l',
+					'for name, target in links.items():',
+					'	print(name + "|" + target)',
 				]),
+				npu_driver_dir,
 				check: false,
 			)
 			openvino_paths = openvino_probe.stdout().strip().split('\n')
-			if openvino_probe.returncode() == 0 and openvino_paths.length() == 2
+			if openvino_probe.returncode() == 0 and openvino_paths.length() >= 2
 				openvino_lib = openvino_paths[1]
 				openvino_libdir = fs.parent(openvino_lib)
 				message('Using the OpenVINO runtime of the Python wheel in @0@'.format(openvino_libdir))
@@ -336,9 +356,33 @@ if build_auth_daemon or build_cli
 					link_args: [openvino_lib],
 					version: run_command(py, '-I', '-c', 'import importlib.metadata; print(importlib.metadata.version("openvino").split("-")[0])', check: false).stdout().strip(),
 				)
-				# The wheel is not in the library search path, the daemon
-				# needs to find it at runtime
+				# The wheel is not in the library search path, the daemon needs to find it at runtime. Built
+				# here, installed it is the runtime directory below: it holds links to the libraries, so
+				# that the programs do not depend on where the venv is
 				native_rpath = openvino_libdir
+				install_native_rpath = openvino_runtime_dir
+				# The links belong to the programs that need them: the daemon, or else the cli
+				runtime_tag = get_option('auth_daemon') == 'cpp' ? 'auth_daemon' : 'bin'
+				npu_links = 0
+				foreach entry : openvino_paths
+					# The first two lines are the headers and the library, the rest is name|target
+					if entry.contains('|')
+						link = entry.split('|')
+						if npu_driver_dir != '' and fs.parent(link[1]) == fs.parent(npu_driver_dir / 'x')
+							npu_links += 1
+						endif
+						install_symlink(
+							link[0],
+							install_dir: openvino_runtime_dir,
+							pointing_to: link[1],
+							install_tag: runtime_tag,
+						)
+					endif
+				endforeach
+				npu_in_runtime_dir = npu_links > 0
+				if npu_driver_dir != '' and npu_links == 0
+					warning('npu_driver_dir @0@ has no libopenvino_intel_npu_compiler*.so and no libze_intel_npu.so*, nothing of the NPU driver is linked'.format(npu_driver_dir))
+				endif
 			endif
 		endif
 
@@ -395,7 +439,7 @@ if build_auth_daemon
 		dependencies: [core_dep, threads],
 		override_options: native_options,
 		build_rpath: native_rpath,
-		install_rpath: native_rpath,
+		install_rpath: install_native_rpath,
 		install: true,
 		install_dir: installdir,
 		install_tag: 'auth_daemon',
@@ -460,7 +504,7 @@ if build_cli
 		cpp_args: cli_args,
 		override_options: native_options,
 		build_rpath: native_rpath,
-		install_rpath: native_rpath,
+		install_rpath: install_native_rpath,
 		install: true,
 		install_dir: get_option('bindir'),
 		install_tag: 'bin',
@@ -536,16 +580,21 @@ foreach name : [
 		configuration: {'pamdir': pamdir}
 	)
 endforeach
+service_override = configure_file(
+	input: 'assets/additional/howdy-authentication-service.override.in',
+	output: 'howdy-authentication-service.override',
+	configuration: {
+		'NPU': npu_in_runtime_dir ? '' : '#',
+		'OPENVINO_RUNTIME_DIR': openvino_runtime_dir,
+	},
+)
 run_target(
 	'configure-additional-howdy-authentication-override',
 	command: [
 		'install',
 		'-D',
 		'-m', '0644',
-		join_paths(
-			meson.current_source_dir(),
-			'assets/additional/howdy-authentication-service.override'
-		),
+		service_override,
 		join_paths(
 			additional_dir,
 			'howdy-authentication-service.override'

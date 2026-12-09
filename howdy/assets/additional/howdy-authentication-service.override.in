@@ -1,0 +1,16 @@
+[Service]
+BindPaths=/dev
+PrivateDevices=yes
+DeviceAllow=<your-camera>
+DeviceAllow=char-video4linux rw
+DeviceAllow=/dev/dri/card0 rw <replace with your GPU>
+DeviceAllow=/dev/dri/renderD128 rw
+
+# Only for openvino_device = NPU: the neural processing unit of the CPU. These lines are on if the build
+# links the driver of the NPU (-Dnpu_driver_dir). The loader of Level Zero finds the driver only if it is named
+@NPU@DeviceAllow=/dev/accel/accel0 rw
+@NPU@Environment=ZE_ENABLE_ALT_DRIVERS=@OPENVINO_RUNTIME_DIR@/libze_intel_npu.so
+
+# Only for the hotkey rubber stamp: it reads the keyboards in /dev/input
+#SupplementaryGroups=input
+#DeviceAllow=char-input r

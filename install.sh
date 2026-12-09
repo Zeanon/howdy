@@ -66,6 +66,21 @@ if [[ " $* " == *" --reconfigure "* ]] || [ ! -f "$BUILD_DIR/meson-private/cored
     fi
 fi
 
+# The user space driver of the Intel NPU from the snap intel-npu-driver: its libraries are linked into the
+# OpenVINO directory (see npu_driver_dir in the README). A directory that was chosen with
+# -Dnpu_driver_dir stays.
+SNAP_NPU_DRIVER_DIR="/snap/intel-npu-driver/current/usr/lib/x86_64-linux-gnu"
+if [ -d "$SNAP_NPU_DRIVER_DIR" ]; then
+    CHOSEN_NPU_DRIVER_DIR="$(meson introspect "$BUILD_DIR" --buildoptions | python3 -I -c '
+import json, sys
+print(next((o["value"] for o in json.load(sys.stdin) if o["name"] == "npu_driver_dir"), ""))
+')"
+    if [ -z "$CHOSEN_NPU_DRIVER_DIR" ]; then
+        echo "Found the NPU driver of the snap intel-npu-driver, linking it: -Dnpu_driver_dir=$SNAP_NPU_DRIVER_DIR"
+        meson configure "$BUILD_DIR" "-Dnpu_driver_dir=$SNAP_NPU_DRIVER_DIR"
+    fi
+fi
+
 meson compile -C "$BUILD_DIR"
 meson compile -C "$BUILD_DIR" configure-additional-howdy-authentication-override
 meson compile -C "$BUILD_DIR" configure-additional-install
@@ -187,6 +202,16 @@ if [ -n "$MODELS_KEY_FILE" ]; then
     unset RECOVERY_KEY
 fi
 
+# The directories with the links to the OpenVINO libraries (-Dopenvino_runtime_dir). Meson only adds
+# links: one that an earlier installation made, with other options or before the venv was made anew,
+# would stay and point to nothing. Names without a path are the links in the list of what is installed.
+OPENVINO_LINK_DIRS="$(meson introspect "$BUILD_DIR" --installed | python3 -I -c '
+import json, os, sys
+installed = json.load(sys.stdin)
+dirs = {os.path.dirname(dest) for name, dest in installed.items() if "/" not in name and name == os.path.basename(dest) and ".so" in name}
+print("\n".join(sorted(dirs)))
+')"
+
 sudo bash -c '
     set -e
 
@@ -205,6 +230,13 @@ sudo bash -c '
         rm -f /usr/local/bin/howdy-gtk
     fi
 
+    # Only the links go, the others in the directory (if there are any) stay
+    while IFS= read -r link_dir; do
+        if [ -n "$link_dir" ] && [ -d "$link_dir" ]; then
+            find "$link_dir" -maxdepth 1 -type l -delete
+        fi
+    done <<< "$4"
+
     meson install -C "$1"
 
     systemctl daemon-reload
@@ -217,7 +249,7 @@ sudo bash -c '
     fi
 
     systemctl --global enable howdy-auth-popup.service
-' bash "$BUILD_DIR" "$MODELS_DIR" "$PYTHON_SITE_PACKAGES"
+' bash "$BUILD_DIR" "$MODELS_DIR" "$PYTHON_SITE_PACKAGES" "$OPENVINO_LINK_DIRS"
 
 # The files of PAM that name the text, not those that only mention it in a comment, and
 # no backups, PAM does not read them. Fails if there is none.

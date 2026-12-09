@@ -161,7 +161,17 @@ OpenVINO is picked up automatically (`-Dopenvino=auto`), in this order:
 1. A system wide installation (CMake config or pkg-config)
 2. The runtime of the `openvino` pip wheel in the Python environment configured with `python_path`
 
-To use the pip wheel, install it into the Howdy virtual environment, see [Python environment](#python-environment).
+To use the pip wheel, install it into the Howdy virtual environment, see [Python environment](#python-environment). The installation then makes the directory `<install_dir>/OpenVINO` (`-Dopenvino_runtime_dir`) with a link to every library of the wheel, and the programs find OpenVINO there. The links point to the wheel, which has to stay where it was when you built.
+
+##### NPU
+
+The NPU needs the user space driver of Intel (`linux-npu-driver`): the compiler (`libopenvino_intel_npu_compiler*.so`) and `libze_intel_npu`. The plugin of OpenVINO looks for its compiler next to itself, so give the directory of the driver to meson, its libraries are linked into the OpenVINO directory. `./install.sh` does that by itself if the snap `intel-npu-driver` is there and `npu_driver_dir` is not set. By hand, for the snap:
+
+```
+meson configure build -Dnpu_driver_dir=/snap/intel-npu-driver/current/usr/lib/x86_64-linux-gnu
+```
+
+The loader of Level Zero does not find the driver through the links, it has to be named: with the driver linked, the service override of the setup step (see [Give the daemons camera access](#3-give-the-daemons-camera-access)) has the two lines for the NPU switched on, `DeviceAllow=/dev/accel/accel0 rw` and `Environment=ZE_ENABLE_ALT_DRIVERS=<install_dir>/OpenVINO/libze_intel_npu.so`. Without the driver they are comments. Then set `openvino_device = NPU`. If the compiler says "Unsupported platform", the NPU was not found (the lines are missing in the service) or the compiler is too old for it.
 
 Use `-Dopenvino=disabled` to build without it, or `-Dopenvino=enabled` to fail if it can't be found.
 
@@ -322,6 +332,8 @@ Options are passed to `meson setup` (or `meson configure build`), for example `m
 | `dlib_data_dir` | `<prefix>/share/howdy/dlib-models` | dlib model directory |
 | `openvino_data_dir` | `<prefix>/share/howdy/openvino-models` | OpenVINO model directory |
 | `openvino_cache_dir` | `/var/cache/howdy/openvino` | Cache for the compiled OpenVINO model blobs |
+| `openvino_runtime_dir` | `<install_dir>/OpenVINO` | Links to the libraries of the OpenVINO pip wheel, where the C++ programs look for them. Not used with a system wide OpenVINO |
+| `npu_driver_dir` | | Directory of the user space driver of the Intel NPU. Its compiler and `libze_intel_npu` are linked into `openvino_runtime_dir`, see [NPU](#npu) |
 | `log_path` | `/var/log/howdy` | Log and snapshot directory. Below `/var/log` the unit of the authentication daemon creates it, for another path it has to exist |
 | `python_path` | `<install_dir>/.venv/bin/python3` | Python used by meson and the Python components |
 | `install_config` | `true` | Install the default `config.ini` (an existing one is never overwritten) |
@@ -402,7 +414,7 @@ shows the camera feed with detected faces, the recognition values and the state 
 
 1. Build with OpenVINO support (see [OpenVINO](#openvino-optional)) and install the [OpenVINO models](#models)
 2. Set `use_openvino = true` in `[face_authentication]`
-3. Select the device with `openvino_device` in `[video]` (`GPU`, `CPU`, ...)
+3. Select the device with `openvino_device` in `[video]` (`GPU`, `CPU`, `NPU`, ...). The NPU needs its user space driver and compiler (`linux-npu-driver` of Intel) and the NPU lines of the service override from the setup step
 4. Run `sudo howdy add` again. Models are created by one backend and can't be used by the other.
 
 The first start compiles the models for your device. The result is cached in `openvino_cache_dir`.

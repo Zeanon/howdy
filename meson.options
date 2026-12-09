@@ -26,6 +26,8 @@ option('install_howdy_cli', type: 'boolean', value: true, yield: true, descripti
 option('install_polkit_dropin', type: 'boolean', value: true, yield: true, description: 'Install a systemd drop-in giving polkit-agent-helper@.service access to /dev/uinput')
 #option('fetch_dlib_data', type: 'boolean', value: false, description: 'Download dlib data files')
 
+option('openvino_runtime_dir', type: 'string', value: '', description: 'Directory with links to the OpenVINO libraries of the Python wheel, where the C++ programs look for them (default: <install_dir>/OpenVINO). Not used with a system wide OpenVINO')
+option('npu_driver_dir', type: 'string', value: '', description: 'Directory of the user space driver of the Intel NPU (the compiler and libze_intel_npu), e.g. /snap/intel-npu-driver/current/usr/lib/x86_64-linux-gnu. Its libraries are linked into the OpenVINO runtime directory')
 option('openvino', type: 'feature', value: 'auto', description: 'OpenVINO support in the C++ authentication daemon')
 option('auth_daemon', type: 'combo', choices: ['cpp', 'python'], value: 'cpp', description: 'Implementation of the authentication daemon')
 option('management_daemon', type: 'combo', choices: ['cpp', 'python'], value: 'cpp', description: 'Implementation of the management daemon')
