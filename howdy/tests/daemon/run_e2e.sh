@@ -181,8 +181,8 @@ wait_for_result "$id" > /dev/null
 echo "--- the computer goes to sleep"
 # The daemon holds a delay lock of logind and ends a running scan before it releases it. fake_logind1.py is
 # logind here, the daemon is started anew so that it takes its lock
-"$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py" > "$T/logind.log" 2>&1 &
-LOGIND=$!
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py"
+LOGIND=$BACKGROUND_PID
 wait_for_name org.freedesktop.login1
 start_daemon "${NOLIVE[@]}"
 logind() {
@@ -277,8 +277,8 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	E "openvino genuine face" SUCCESS
 	# The OpenVINO context and the models are made anew when the computer wakes up: a GPU can lose what was
 	# loaded onto it while it sleeps
-	"$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py" > "$T/logind.log" 2>&1 &
-	LOGIND=$!
+	start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py"
+	LOGIND=$BACKGROUND_PID
 	wait_for_name org.freedesktop.login1
 	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU \
 		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false
