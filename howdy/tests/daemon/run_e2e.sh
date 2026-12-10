@@ -287,12 +287,18 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	logind Sleep b true > /dev/null
 	sleep 1
 	logind Sleep b false > /dev/null
-	for _ in $(seq 100); do
-		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
-		[[ "$daemon_log" == *"The models are ready again after "* ]] && break
-		sleep 0.2
-	done
-	expect_contains "awake: the models are made anew" "$daemon_log" "The computer has woken up, the OpenVINO context and the models are loaded anew"
+	if journalctl -n 1 > /dev/null 2>&1; then
+		for _ in $(seq 100); do
+			daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+			[[ "$daemon_log" == *"The models are ready again after "* ]] && break
+			sleep 0.2
+		done
+		expect_contains "awake: the models are made anew" "$daemon_log" "The computer has woken up, the OpenVINO context and the models are loaded anew"
+	else
+		echo "SKIPPING: the journal can not be read"
+		# The daemon takes the signal, then the next request waits for the models
+		sleep 2
+	fi
 	E "openvino genuine face, after the computer woke up" SUCCESS
 	kill "$LOGIND"
 	wait "$LOGIND" 2> /dev/null || true
