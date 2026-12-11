@@ -267,6 +267,8 @@ E "photo is rejected by liveness detection" TIMEOUT
 echo "--- no camera"
 start_daemon video.device_path=/dev/does-not-exist
 E "missing device" NO_DEVICE
+start_daemon video.device_path=/etc/hostname video.recording_plugin=opencv
+E "a device that can not be opened" NO_DEVICE
 
 if [ "$HAS_OPENVINO" = 1 ]; then
 	echo "--- OpenVINO CPU, liveness and anti-spoof disabled"

@@ -534,7 +534,7 @@ FaceAuthenticator::Result FaceAuthenticator::authenticate(
 		}
 
 		if (result_ == Result::NoDevice && !cancelled_) {
-			conv_function(PAM_ERROR_MSG, S("Howdy could not find a camera device at the path specified in the config file."));
+			conv_function(PAM_ERROR_MSG, S("Howdy could not open the camera device specified in the config file."));
 		}
 
 		retries++;

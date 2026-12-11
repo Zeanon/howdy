@@ -45,6 +45,10 @@ class OpenCVReader final : public FrameReader {
 				capture_.open(std::stoi(match[1].str()));
 			}
 		}
+		// A camera that is busy or broken is a missing one, not a failed frame later on
+		if (!capture_.isOpened()) {
+			throw NoDeviceException(S("Failed to read camera specified in the 'device_path' config option, aborting"));
+		}
 	}
 
 	bool read(cv::Mat& frame) override {
