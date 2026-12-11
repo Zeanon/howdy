@@ -126,7 +126,9 @@ std::optional<StampRule> parse_stamp_rule(const std::string& line) {
 	StampRule rule;
 	rule.type = match[1].str();
 	rule.timeout = *timeout;
-	rule.failsafe = match[3].str() != "faildeadly";
+	std::string mode = match[3].str();
+	std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	rule.failsafe = mode != "faildeadly";
 	rule.arguments = match[4].str();
 	return rule;
 }

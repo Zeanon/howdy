@@ -181,7 +181,7 @@ def execute(
 			return False
 		instance.options = {
 			"timeout": timeout,
-			"failsafe": regex_result.group(3) != "faildeadly",
+			"failsafe": regex_result.group(3).lower() != "faildeadly",
 		}
 
 		# Try to get the class do declare its other config variables

@@ -384,6 +384,8 @@ start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=
 E "a value that is no number denies" NO_MATCH
 start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 1.2.3s faildeadly"
 E "a timeout that is no number denies" NO_MATCH
+start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true "rubberstamps.stamp_rules=nod 1s FailDeadly"
+E "faildeadly in capitals passes after the timeout" SUCCESS
 
 # Only what the config file describes runs: no rules, no stamp
 start_daemon "${NOLIVE[@]}" rubberstamps.enabled=true

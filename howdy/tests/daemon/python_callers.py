@@ -1184,6 +1184,14 @@ check(
 	rubberstamps.execute(rules, lambda **kwargs: None, broken),
 	False,
 )
+nod.run = lambda self: self.options["failsafe"]
+for mode, passed in (("failsafe", True), ("faildeadly", False), ("FailDeadly", False)):
+	rules.read_dict({"rubberstamps": {"stamp_rules": "nod 1s " + mode}})
+	check(
+		"the mode " + mode,
+		rubberstamps.execute(rules, lambda **kwargs: None, broken),
+		passed,
+	)
 nod.run = original_run
 
 check(
