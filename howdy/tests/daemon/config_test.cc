@@ -2,10 +2,12 @@
 #include <cstdio>
 #include <fstream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 #include "config.hh"
 #include "paths.hh"
+#include "util.hh"
 
 int main() {
 	const std::string path = std::string(howdy::paths::CONFIG_DIR) + "/config_test.ini";
@@ -51,6 +53,14 @@ int main() {
 	std::ofstream(path) << "[rubberstamps]\nenabled = true\nenabled =\n[video]\ndevice_path = /dev/video2\ndevice_path =\n";
 	const howdy::Config emptied(path);
 	expect("twice, the last one empty", !emptied.get_bool("rubberstamps", "enabled") && emptied.get("video", "device_path").empty());
+
+	bool refused = false;
+	try {
+		howdy::str_to_seconds("9000000000000000d");
+	} catch (const std::out_of_range&) {
+		refused = true;
+	}
+	expect("a time that is too large is refused", refused && howdy::str_to_seconds("2d") == 172800);
 
 	return failed ? 1 : 0;
 }

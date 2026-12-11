@@ -44,7 +44,11 @@ long long str_to_seconds(const std::string& value) {
 	if (factor == UNITS.end()) {
 		throw std::invalid_argument("Invalid time unit in '" + value + "'");
 	}
-	return timeout * factor->second;
+	long long seconds = 0;
+	if (__builtin_mul_overflow(timeout, factor->second, &seconds)) {
+		throw std::out_of_range("Timeout value is too large: '" + value + "'");
+	}
+	return seconds;
 }
 
 bool str_to_bool(const std::string& value) {

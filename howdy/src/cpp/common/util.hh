@@ -19,7 +19,8 @@ inline const char* S(const char* text) noexcept {
 
 // Parse a duration like "4", "4s", "2 m", "30min", "1h" or "1 day" into seconds. The units are the
 // ones the config file documents, like in the Python implementation. Throws std::invalid_argument
-// on anything else: a unit that is not known must not be read as seconds.
+// on anything else (a unit that is not known must not be read as seconds) and std::out_of_range on
+// a value that is too large.
 long long str_to_seconds(const std::string& value);
 
 bool str_to_bool(const std::string& value);
