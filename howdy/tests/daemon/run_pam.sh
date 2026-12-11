@@ -1050,6 +1050,19 @@ expect "ssh in the environment: nothing is said" "$(grep -c '^MSG' <<< "$OUT" ||
 HOWDY_TEST_REMOTE=1 run_pam
 expect "remote session of logind, the environment is clean: skipped" "$(result_of)" 6
 expect "remote session of logind: nothing is said" "$(grep -c '^MSG' <<< "$OUT" || true)" 0
+# A user service belongs to no session, it can have been started over SSH
+HOWDY_TEST_NO_SESSION=1 run_pam
+expect "no session, nobody logged in remotely: the face authenticates" "$(result_of)" 0
+HOWDY_TEST_NO_SESSION=1 HOWDY_TEST_OTHER_UID=4242 HOWDY_TEST_OTHER=remote run_pam
+expect "no session, its user is logged in remotely: skipped" "$(result_of)" 6
+HOWDY_TEST_NO_SESSION=1 HOWDY_TEST_NO_OWNER=1 HOWDY_TEST_OTHER_UID="$(id -u "$USER_NAME")" HOWDY_TEST_OTHER=remote run_pam
+expect "no session, the authenticated user is logged in remotely: skipped" "$(result_of)" 6
+HOWDY_TEST_NO_SESSION=1 HOWDY_TEST_OTHER_UID=4242 HOWDY_TEST_OTHER=closing run_pam
+expect "no session, only what is left of an ended remote login: not skipped" "$(result_of)" 0
+HOWDY_TEST_NO_SESSION=1 HOWDY_TEST_OTHER_UID=4242 HOWDY_TEST_OTHER=local run_pam
+expect "no session, the other session is a local one: not skipped" "$(result_of)" 0
+HOWDY_TEST_OTHER_UID="$(id -u "$USER_NAME")" HOWDY_TEST_OTHER=remote run_pam
+expect "a local session is not skipped for a remote one besides it" "$(result_of)" 0
 echo "auth required $PAM_DIR/pam_howdy.so abort-if-ssh=false" > "$CONFDIR/howdy-test"
 HOWDY_TEST_REMOTE=1 run_pam
 expect "abort-if-ssh=false: the remote session is not skipped" "$(result_of)" 0

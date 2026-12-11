@@ -453,7 +453,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		}
 		*/
 
-		if (abort_if_ssh && is_remote_session()) {
+		if (abort_if_ssh && is_remote_session(username)) {
 			howdy_log(LOG_INFO, "Skipped authentication, remote session detected");
 			return PAM_IGNORE;
 		}

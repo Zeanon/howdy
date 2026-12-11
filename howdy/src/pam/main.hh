@@ -6,15 +6,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <pwd.h>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <systemd/sd-login.h>
 
@@ -203,18 +206,55 @@ inline bool checkenv(const char* name) {
 	return false;
 }
 
+// Whether the user is logged in remotely at the moment. A session that is closing is only what is left
+// of a login that has ended.
+inline bool has_remote_session(uid_t uid) {
+	char** sessions = nullptr;
+	if (sd_uid_get_sessions(uid, 0, &sessions) < 0 || sessions == nullptr) {
+		return false;
+	}
+	bool remote = false;
+	for (char** session = sessions; *session != nullptr; session++) {
+		char* state = nullptr;
+		if (sd_session_is_remote(*session) > 0 && (sd_session_get_state(*session, &state) < 0 || !str_equal(state, "closing"))) {
+			remote = true;
+		}
+		free(state);	// NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+		free(*session); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+	}
+	free(static_cast<void*>(sessions)); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory,bugprone-multi-level-implicit-pointer-conversion)
+	return remote;
+}
+
 /**
  * Whether the authentication is for a remote session (SSH). The login session of logind says it, which the
  * user can not change, unlike the environment: whoever clears SSH_CONNECTION before sudo is still in the
- * remote session. The environment is looked at, too, for the systems without logind and the processes
- * that belong to no session.
+ * remote session. A process that belongs to no session (a user service, as `systemd-run --user` starts
+ * one, or the helper of polkit) can have been started from anywhere: it counts as remote while the user it
+ * runs for, or the one who is authenticated, is logged in remotely. The environment is looked at, too, for
+ * the systems without logind.
  */
-inline bool is_remote_session() {
+inline bool is_remote_session(const char* username) {
 	char* session = nullptr;
 	if (sd_pid_get_session(0, &session) >= 0) {
 		const int remote = sd_session_is_remote(session);
 		free(session); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 		if (remote > 0) {
+			return true;
+		}
+	} else {
+		uid_t owner = 0;
+		if (sd_pid_get_owner_uid(0, &owner) >= 0 && has_remote_session(owner)) {
+			return true;
+		}
+		passwd entry{};
+		passwd* found = nullptr;
+		// An entry can be larger than the buffer, which grows until it fits
+		std::vector<char> buffer(1024);
+		while (username != nullptr && getpwnam_r(username, &entry, buffer.data(), buffer.size(), &found) == ERANGE && buffer.size() < (1U << 20U)) {
+			buffer.resize(buffer.size() * 2);
+		}
+		if (found != nullptr && has_remote_session(found->pw_uid)) {
 			return true;
 		}
 	}
