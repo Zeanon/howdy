@@ -2,6 +2,7 @@
 
 # Import required modules
 import os
+import re
 import sys
 import builtins
 import fileinput
@@ -59,6 +60,21 @@ if len(sections) > 1:
 	sys.exit(1)
 
 
+# The value is written as it is: a line of it that is not indented would be an option or
+# a section of its own. Only the lists go over several lines, with the further ones
+# indented. "\r" ends a line too when the file is read
+is_list = (sections[0], option.lower()) in LISTS
+further_lines = re.split(r"[\r\n]", set_value)[1:]
+if further_lines and not is_list:
+	print(
+		f'"{option}" takes one line, only the lists (whitelist, blacklist, stamp_rules) go over several'
+	)
+	sys.exit(1)
+if any(line and line[0] not in " \t" for line in further_lines):
+	print(f'Every further line of "{option}" has to be indented')
+	sys.exit(1)
+
+
 def continuation_lines(numbers):
 	"""The indented lines behind an option belong to its value (stamp_rules has one
 	rule on each), they go with the old value. Empty lines and comments between them
@@ -81,7 +97,7 @@ def continuation_lines(numbers):
 numbers = {number for number, _ in found}
 removed = set(continuation_lines(numbers))
 # A list takes all of its lines, the new value is only to be there once
-if (sections[0], option.lower()) in LISTS:
+if is_list:
 	removed |= numbers - {min(numbers)}
 for number, line in enumerate(fileinput.input([config_path], inplace=1)):
 	if number in removed:

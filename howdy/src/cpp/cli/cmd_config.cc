@@ -455,8 +455,19 @@ int run_set(const Options& options, const std::vector<std::string>& original_arg
 		throw CliError("\"" + option + "\" is in several sections, say which one:" + choices);
 	}
 
-	// From the last one on, so that removing lines does not move the ones that are still to do
+	// The value is written as it is: a line of it that is not indented would be an option or a section of its
+	// own. Only the lists go over several lines, with the further ones indented. Python also ends a line at "\r"
 	const bool list = howdy::is_list_option(sections.front(), lower(option));
+	for (std::size_t end = value.find_first_of("\r\n"); end != std::string::npos; end = value.find_first_of("\r\n", end + 1)) {
+		if (!list) {
+			throw CliError("\"" + option + "\" takes one line, only the lists (whitelist, blacklist, stamp_rules) go over several");
+		}
+		if (end + 1 < value.size() && std::string(" \t\r\n").find(value[end + 1]) == std::string::npos) {
+			throw CliError("Every further line of \"" + option + "\" has to be indented");
+		}
+	}
+
+	// From the last one on, so that removing lines does not move the ones that are still to do
 	for (const auto& [i, current] : std::views::reverse(found)) {
 		lines[i] = lower(option);
 		lines[i] += " = ";

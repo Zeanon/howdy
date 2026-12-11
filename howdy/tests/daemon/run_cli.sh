@@ -415,6 +415,22 @@ expect "set, every line of another option gets the value" "$(tr '\n' '|' < "$T/e
 cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"
 
+# A line of a value that is not indented would be an option or a section of its own
+for value in $'true\ndisabled = true' $'true\n\tindented' $'true\r[core]'; do
+	run as_root "$HOWDY" set quiet "$value"
+	expect "set, several lines for an option that is no list: ${value@Q}" "$code $(cmp "$CONFIG_TEMPLATE" "$T/etc/config.ini" && echo same)" "1 same"
+done
+for value in $'alice\ndisabled = true' $'\n\talice\n[core]' $'alice\rdisabled = true'; do
+	run as_root "$HOWDY" set blacklist "$value"
+	expect "set, a further line of a list that is not indented: ${value@Q}" "$code $(cmp "$CONFIG_TEMPLATE" "$T/etc/config.ini" && echo same)" "1 same"
+done
+printf '[rubberstamps]\nstamp_rules =\n' > "$T/etc/config.ini"
+run as_root "$HOWDY" set stamp_rules $'\n\tnod 5s failsafe\n\n\thotkey 10s faildeadly'
+expect "set, a list over indented lines" "$code $(tr '\n' '|' < "$T/etc/config.ini")" \
+	"0 [rubberstamps]|stamp_rules = |	nod 5s failsafe||	hotkey 10s faildeadly|"
+cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
+chmod 640 "$T/etc/config.ini"
+
 # Options that are empty by default have a line too, so that they can be set
 for option in whitelist blacklist stamp_rules brightness init_message; do
 	run as_root "$HOWDY" set "$option" somebody

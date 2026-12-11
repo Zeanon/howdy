@@ -1592,6 +1592,42 @@ with open(CONFIG) as handle:
 		(1, "[core]\nblacklist =\n"),
 	)
 
+print("--- howdy set and values over several lines")
+
+
+def set_on(text, *arguments):
+	"""(exit code, the config file afterwards) of howdy set"""
+	with open(CONFIG, "w") as handle:
+		handle.write(text)
+	sys.modules.pop("howdy.cli.set", None)
+	original_geteuid, os.geteuid = os.geteuid, lambda: 0
+	builtins.howdy_args = types.SimpleNamespace(arguments=list(arguments))
+	try:
+		importlib.import_module("howdy.cli.set")
+		code = 0
+	except SystemExit as exc:
+		code = exc.code
+	finally:
+		os.geteuid = original_geteuid
+	with open(CONFIG) as handle:
+		return code, handle.read()
+
+
+LISTED = "[core]\nquiet = false\nblacklist =\n"
+for name, value in (
+	("quiet", "true\n\tindented"),
+	("quiet", "true\rdisabled = true"),
+	("blacklist", "alice\ndisabled = true"),
+	("blacklist", "\n\talice\n[core]"),
+	("blacklist", "alice\rdisabled = true"),
+):
+	check(f"refused: {name} {value!r}", set_on(LISTED, name, value), (1, LISTED))
+check(
+	"a list over indented lines",
+	set_on(LISTED, "blacklist", "\n\talice\n\n\tbob"),
+	(0, "[core]\nquiet = false\nblacklist = \n\talice\n\n\tbob\n"),
+)
+
 print("--- several people in the picture (Python daemon)")
 
 
