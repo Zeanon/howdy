@@ -86,6 +86,11 @@ int main(int argc, char** argv) {
 	const nlohmann::json model = {{"time", 1}, {"label", "a"}, {"data", nlohmann::json::array({nlohmann::json::array({1.5, 2.5})})}};
 	store.add("alice", model);
 	check("without a key the file is plain", slurp(root / "models/alice.dat").find("\"label\"") != std::string::npos);
+	// Names of a Windows domain have a backslash, only a slash leads out of the directory
+	store.add("DOMAIN\\carol", model);
+	check("a name with a backslash is fine", fs::exists(root / "models/DOMAIN\\carol.dat"));
+	check("a name with a slash is not", !error_of([&] { store.add("../carol", model); }).empty() && !fs::exists(root / "carol.dat"));
+	store.clear("DOMAIN\\carol");
 
 	// With the key: a plain file is refused until it is encrypted
 	spit(root / "creds/models-key", key);

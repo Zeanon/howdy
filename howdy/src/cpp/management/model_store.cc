@@ -118,8 +118,7 @@ ModelStore::ModelStore(std::filesystem::path directory) : directory_(std::move(d
 std::filesystem::path ModelStore::path_for(const std::string& username) const {
 	// The name is only used after it was looked up in the user database, but
 	// never trust that with a path
-	if (username.empty() || username == "." || username == ".." || username.find_first_of("/\\") != std::string::npos ||
-		username.find('\0') != std::string::npos) {
+	if (username.empty() || username == "." || username == ".." || username.find('/') != std::string::npos || username.find('\0') != std::string::npos) {
 		throw std::runtime_error("Invalid user name");
 	}
 	return directory_ / (username + ".dat");
