@@ -414,7 +414,7 @@ shows the camera feed with detected faces, the recognition values and the state 
 
 1. Build with OpenVINO support (see [OpenVINO](#openvino-optional)) and install the [OpenVINO models](#models)
 2. Set `use_openvino = true` in `[face_authentication]`
-3. Select the device with `openvino_device` in `[video]` (`GPU`, `CPU`, `NPU`, ...). The NPU needs its user space driver and compiler (`linux-npu-driver` of Intel) and the NPU lines of the service override from the setup step
+3. Select the device with `openvino_device` in `[video]` (`GPU`, `CPU`, `NPU`, ...). The NPU needs its user space driver and compiler (`linux-npu-driver` of Intel) and the NPU lines of the service override from the setup step. With `AUTO` OpenVINO picks the device, which need not be the NPU. It falls back to the CPU without an error, which only the debug log of the daemon tells, and it may run on the CPU at first while the models are compiled for the device
 4. Run `sudo howdy add` again. Models are created by one backend and can't be used by the other.
 
 The first start compiles the models for your device. The result is cached in `openvino_cache_dir`.
