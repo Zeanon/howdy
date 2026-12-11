@@ -1070,6 +1070,19 @@ sed -i '/^blacklist/a blacklist = somebody' "$T/etc/config.ini"
 chmod 644 "$T/etc/config.ini"
 run_pam
 expect "a blacklist that is there twice: both count" "$(result_of)" 6
+# A list can go on over indented lines, one name or several on each, with or without a comma at the end
+for option in blacklist whitelist; do
+	"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" "core.$option="
+	sed -i "/^$option/a \\\tsomebody,\n# a comment\n\n\t$USER_NAME\n\tanother" "$T/etc/config.ini"
+	chmod 644 "$T/etc/config.ini"
+	run_pam
+	expect "$option over several lines" "$(result_of)" "$([ "$option" = blacklist ] && echo 6 || echo 0)"
+done
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" "core.whitelist="
+sed -i '/^whitelist/a \\tsomebody\n\tanother' "$T/etc/config.ini"
+chmod 644 "$T/etc/config.ini"
+run_pam
+expect "a whitelist over several lines without the user: skipped" "$(result_of)" 6
 "$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.lists" "$T/etc/config.ini" 'core.whitelist=""' "core.blacklist=somebody"
 chmod 644 "$T/etc/config.ini"
 run_pam
