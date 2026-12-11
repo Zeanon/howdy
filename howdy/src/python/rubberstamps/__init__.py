@@ -1,6 +1,8 @@
 import os
 import re
+import syslog
 import time
+import traceback
 
 from ..i18n import S  # type: ignore
 
@@ -48,7 +50,9 @@ class RubberStamp:
 	def send_to_ui(self, message=None, subtext=None):
 		"""Update the main text and/or the subtext of the auth popup"""
 		if self.verbose:
-			print(f"Sending to the auth popup: {message} | {subtext}")
+			syslog.syslog(
+				syslog.LOG_DEBUG, f"Sending to the auth popup: {message} | {subtext}"
+			)
 
 		self._send_to_ui(message=message, subtext=subtext)
 
@@ -102,7 +106,9 @@ def execute(
 		installed_stamps.append(filename.split(".")[0])
 
 	if verbose:
-		print("Installed rubberstamps: " + ", ".join(installed_stamps))
+		syslog.syslog(
+			syslog.LOG_DEBUG, "Installed rubberstamps: " + ", ".join(installed_stamps)
+		)
 
 	# Get the rules defined in the config
 	raw_rules = config.get("rubberstamps", "stamp_rules", fallback="")
@@ -126,14 +132,16 @@ def execute(
 		# Error out if the regex did not match (invalid line). A stamp that can't run must
 		# not let the authentication pass, also not one with a typo
 		if not regex_result:
-			print(S("Error parsing rubberstamp rule: {}").format(rule))
+			syslog.syslog(
+				syslog.LOG_ERR, S("Error parsing rubberstamp rule: {}").format(rule)
+			)
 			return False
 
 		type = regex_result.group(1)
 
 		# Error out if the stamp name in the rule is not a file
 		if type not in installed_stamps:
-			print(S("Stamp not installed: {}").format(type))
+			syslog.syslog(syslog.LOG_ERR, S("Stamp not installed: {}").format(type))
 			return False
 
 		# Load the stamp as a module of this package, so its relative imports work
@@ -143,7 +151,9 @@ def execute(
 		try:
 			constructor = getattr(module, type)
 		except AttributeError:
-			print(S("Stamp error: Class {} not found").format(type))
+			syslog.syslog(
+				syslog.LOG_ERR, S("Stamp error: Class {} not found").format(type)
+			)
 			return False
 
 		# Init the class and set common values
@@ -165,7 +175,9 @@ def execute(
 		# Parse and set the 2 required options for all rubberstamps
 		timeout = parse_timeout(regex_result.group(2))
 		if timeout is None:
-			print(S("Error parsing rubberstamp rule: {}").format(rule))
+			syslog.syslog(
+				syslog.LOG_ERR, S("Error parsing rubberstamp rule: {}").format(rule)
+			)
 			return False
 		instance.options = {
 			"timeout": timeout,
@@ -176,11 +188,12 @@ def execute(
 		try:
 			instance.declare_config()
 		except Exception:
-			print(S("Internal error in rubberstamp configuration declaration:"))
-
-			import traceback
-
-			traceback.print_exc()
+			syslog.syslog(
+				syslog.LOG_ERR,
+				S("Internal error in rubberstamp configuration declaration:")
+				+ "\n"
+				+ traceback.format_exc(),
+			)
 			# A stamp that can't run must not let the authentication pass
 			return False
 
@@ -192,13 +205,19 @@ def execute(
 			# Get the key to the left, and the value to the right of the equal sign
 			key, separator, value = option.partition("=")
 			if not separator:
-				print("Invalid argument for rubberstamp " + type + ": " + option)
+				syslog.syslog(
+					syslog.LOG_ERR,
+					"Invalid argument for rubberstamp " + type + ": " + option,
+				)
 				return False
 
 			# Error out if a key has been set that was not declared by the module before
 			# (the timeout and the failure mode are not arguments, they come before them)
 			if key not in instance.options or key in ("timeout", "failsafe"):
-				print("Unknown config option for rubberstamp " + type + ": " + key)
+				syslog.syslog(
+					syslog.LOG_ERR,
+					"Unknown config option for rubberstamp " + type + ": " + key,
+				)
 				return False
 
 			# Convert the argument string to an int or float if the declared option has that type
@@ -208,21 +227,26 @@ def execute(
 				elif isinstance(instance.options[key], float):
 					value = float(value)
 			except ValueError:
-				print("Invalid argument for rubberstamp " + type + ": " + option)
+				syslog.syslog(
+					syslog.LOG_ERR,
+					"Invalid argument for rubberstamp " + type + ": " + option,
+				)
 				return False
 
 			instance.options[key] = value
 
 		if verbose:
-			print('Stamp "' + type + '" options parsed:')
-			print(instance.options)
+			syslog.syslog(
+				syslog.LOG_DEBUG,
+				f'Stamp "{type}" options parsed: {instance.options}',
+			)
 
 		stamps.append((type, instance))
 
 	# Run the stamps one by one
 	for type, instance in stamps:
 		if verbose:
-			print('Executing stamp "' + type + '"')
+			syslog.syslog(syslog.LOG_INFO, f'Executing stamp "{type}"')
 
 		# Make the stamp fail by default
 		result = False
@@ -236,26 +260,27 @@ def execute(
 		except StampCancelled:
 			raise
 		except Exception:
-			print(S("Internal error in rubberstamp:"))
-
-			import traceback
-
-			traceback.print_exc()
+			syslog.syslog(
+				syslog.LOG_ERR,
+				S("Internal error in rubberstamp:") + "\n" + traceback.format_exc(),
+			)
 			# A stamp that can't run must not let the authentication pass
 			result = False
 
 		if verbose:
-			print('Stamp "' + type + '" returned: ' + str(result))
+			syslog.syslog(syslog.LOG_INFO, f'Stamp "{type}" returned: {result}')
 
 		# Abort authentication if the stamp returned false
 		# Only a stamp that says so lets the authentication pass, not one without a result
 		if result is not True:
 			if verbose:
-				print("Authentication aborted by rubber stamp")
+				syslog.syslog(syslog.LOG_INFO, "Authentication aborted by rubber stamp")
 			return False
 
 	# This is outside the for loop, so we've run all the rules
 	if verbose:
-		print("All rubberstamps processed, authentication successful")
+		syslog.syslog(
+			syslog.LOG_INFO, "All rubberstamps processed, authentication successful"
+		)
 
 	return True

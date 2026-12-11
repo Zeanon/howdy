@@ -1,3 +1,5 @@
+import syslog
+
 from ..i18n import S  # type: ignore
 
 # Import the root rubberstamp class
@@ -33,9 +35,10 @@ class hotkey(RubberStamp):
 		try:
 			import keyboard  # type: ignore
 		except Exception:
-			print("\nMissing module for rubber stamp keyboard!")
-			print("Please run:")
-			print("\t pip3 install keyboard")
+			syslog.syslog(
+				syslog.LOG_ERR,
+				"Missing module for rubber stamp keyboard, please run: pip3 install keyboard",
+			)
 			return False
 
 		# Register hotkeys with the kernel

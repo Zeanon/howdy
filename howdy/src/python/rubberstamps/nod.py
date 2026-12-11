@@ -1,3 +1,4 @@
+import syslog
 import time
 
 import cv2
@@ -45,7 +46,7 @@ class nod(RubberStamp):
 			try:
 				_, frame = self.video_capture.read_frame()
 			except NoDeviceException as exc:
-				print(exc.message)
+				syslog.syslog(syslog.LOG_ERR, exc.message)
 				return False
 
 			frame = rotate_frame(frame, rotation, 0)
