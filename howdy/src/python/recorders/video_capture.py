@@ -49,8 +49,6 @@ class VideoCapture:
 				"It is very likely that the path is not configured correctly, please edit the 'device_path' config value by running:\n"
 			)
 			reason += "\n\tsudo howdy config\n"
-			if self.config.getboolean("video", "warn_no_device"):
-				print(reason)
 			raise NoDeviceException(reason)
 
 		self.exposure = self.config.getint("video", "exposure")
