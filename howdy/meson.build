@@ -36,7 +36,7 @@ endif
 py.dependency()
 
 if need_py_auth
-	authentication_exec = '"' + py_exec + '" -I -m howdy.howdy_authentication_daemon'
+	authentication_exec = '"' + py_exec + '" -I -u -m howdy.howdy_authentication_daemon'
 else
 	authentication_exec = '"' + (installdir / 'howdy-authentication-daemon') + '"'
 endif
