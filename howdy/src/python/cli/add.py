@@ -23,6 +23,7 @@ from ..config_file import read_config, get_non_empty  # type: ignore
 from .. import enroll_capture  # type: ignore
 from .list import list_models
 from .auth import check_authorization
+from .prompt import ask
 from ..recorders.video_capture import VideoCapture, NoDeviceException
 from ..termination import DeferredTermination  # type: ignore
 
@@ -253,8 +254,9 @@ async def _run(dialog=None, cancelled=None):
 			# Ask the user for a custom label
 			while True:
 				try:
-					label_in = input(
-						S("Enter a label for this new model [{}]: ").format(label)
+					label_in = ask(
+						input,
+						S("Enter a label for this new model [{}]: ").format(label),
 					)
 				except EOFError:
 					label_in = ""

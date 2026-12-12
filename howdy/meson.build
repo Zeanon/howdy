@@ -802,6 +802,7 @@ if need_py
 				output: 'rename.py',
 				configuration: dbus_conf_data,
 			),
+			'src/python/cli/prompt.py',
 			'src/python/cli/set.py',
 			'src/python/cli/snap.py',
 			configure_file(

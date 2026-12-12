@@ -8,6 +8,7 @@ import builtins
 
 from ..i18n import S  # type: ignore
 from .auth import check_authorization
+from .prompt import ask
 
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType
@@ -66,7 +67,7 @@ async def _run():
 		if not builtins.howdy_args.y:
 			print(S("This will clear all models for ") + user)
 			try:
-				ans = input(S("Do you want to continue [y/N]: "))
+				ans = ask(input, S("Do you want to continue [y/N]: "))
 			except EOFError:
 				ans = ""
 

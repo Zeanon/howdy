@@ -9,6 +9,7 @@ import builtins
 from ..i18n import S  # type: ignore
 from .list import list_models
 from .auth import check_authorization
+from .prompt import ask
 
 from dbus_next.aio import MessageBus
 from dbus_next import Message, MessageType, BusType
@@ -107,7 +108,7 @@ async def _run(expected_label=None, expected_time=None):
 						)
 					)
 					try:
-						ans = input(S("Do you want to continue [y/N]: "))
+						ans = ask(input, S("Do you want to continue [y/N]: "))
 					except EOFError:
 						ans = ""
 

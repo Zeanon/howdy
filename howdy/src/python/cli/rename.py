@@ -9,6 +9,7 @@ import builtins
 from ..i18n import S  # type: ignore
 from .list import list_models
 from .auth import check_authorization
+from .prompt import ask
 from ..model_limits import label_refusal  # type: ignore
 
 from dbus_next.aio import MessageBus
@@ -121,10 +122,11 @@ async def _run(expected_label=None, expected_time=None):
 				exit(S("Please add the new name of the model as an argument"))
 			while True:
 				try:
-					label = input(
+					label = ask(
+						input,
 						S("Enter a new label for this model [{}]: ").format(
 							found["label"]
-						)
+						),
 					)
 				except EOFError:
 					label = ""
