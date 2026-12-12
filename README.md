@@ -308,7 +308,7 @@ sudo howdy keyring remove
 It needs:
 
 - A TPM 2.0 and a systemd with the credential service (`systemd-creds.socket`): systemd seals the password to the TPM (`systemd-creds`, without PCRs) and unseals it for root. Neither the daemons nor the module open the TPM themselves, and the encryption of the face models is not needed.
-- The C++ daemons and command line program.
+- The management daemon and the command line program, the C++ or the Python ones. The PAM module is C++ in any case.
 - A service of PAM that is listed in `keyring_services` in `[core]` and runs as root, as a login screen does. Lock screens of a session are not served.
 - The Howdy line of that file has to jump past `pam_unix` after a success (`success=2` as in the sample for GDM, not `optional`). Else `pam_unix` checks the stored password, or asks for one if there is none.
 - `pam_kwallet5` or `pam_gnome_keyring` in that file of `/etc/pam.d`, in the `auth` part (and with `auto_start` in the session part) **after** Howdy, where a success of Howdy still reaches them. After `sufficient pam_howdy.so` they are skipped.

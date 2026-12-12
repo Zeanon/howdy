@@ -17,6 +17,11 @@ from .file_util import (
 	verify_models_key,
 	write_model_file,
 )
+from .keyring_secret import (
+	has_keyring_secret,
+	remove_keyring_secret,
+	store_keyring_secret,
+)
 from .cli.auth import check_authorization
 from .caller import MissingSenderError, is_privileged, query_caller_uid
 
@@ -166,6 +171,9 @@ class ManagementInterface:
 			"Rename": ("xsxs", self.rename),
 			"Clear": ("", self.clear),
 			"Compare": ("sad", self.compare),
+			"SetSecret": ("s", self.set_secret),
+			"HasSecret": ("", self.has_secret),
+			"RemoveSecret": ("", self.remove_secret),
 		}
 
 	def cancel_idle_timer(self):
@@ -481,6 +489,56 @@ class ManagementInterface:
 
 		except Exception as exc:
 			self.reply_failure(msg, exc, CLEAR_ERROR, "Failed to clear face models")
+
+
+	async def set_secret(self, msg):
+		"""Store the password of the wallet or keyring, sealed to the TPM. It only goes in:
+		no method gives it back, the PAM module unseals it itself."""
+		try:
+			username = await self.get_caller(msg, 1)
+			secret = msg.body[-1]
+
+			lock = self.user_locks.setdefault(username, asyncio.Lock())
+
+			async with lock:
+				await store_keyring_secret(username, secret)
+
+			self.bus.send(Message.new_method_return(msg, "b", [True]))
+
+		except Exception as exc:
+			# The log must not get the password: the traceback of a failure holds no argument values
+			self.reply_failure(
+				msg, exc, ADD_ERROR, "Failed to store the keyring password"
+			)
+
+	async def has_secret(self, msg):
+		try:
+			username = await self.get_caller(msg, 0)
+
+			self.bus.send(
+				Message.new_method_return(msg, "b", [has_keyring_secret(username)])
+			)
+
+		except Exception as exc:
+			self.reply_failure(
+				msg, exc, LIST_ERROR, "Failed to look for the keyring password"
+			)
+
+	async def remove_secret(self, msg):
+		try:
+			username = await self.get_caller(msg, 0)
+
+			lock = self.user_locks.setdefault(username, asyncio.Lock())
+
+			async with lock:
+				remove_keyring_secret(username)
+
+			self.bus.send(Message.new_method_return(msg, "b", [True]))
+
+		except Exception as exc:
+			self.reply_failure(
+				msg, exc, REMOVE_ERROR, "Failed to remove the keyring password"
+			)
 
 
 async def main():

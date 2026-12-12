@@ -48,7 +48,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
 	"command",
 	help=S(
-		"The command option to execute, can be one of the following: add, clear, config, disable, gui, list, remove, rename, snapshot, set, test or version."
+		"The command option to execute, can be one of the following: add, clear, config, disable, gui, keyring, list, remove, rename, snapshot, set, test or version."
 	),
 	metavar="command",
 	choices=[
@@ -57,6 +57,7 @@ parser.add_argument(
 		"config",
 		"disable",
 		"gui",
+		"keyring",
 		"list",
 		"remove",
 		"rename",
@@ -71,7 +72,7 @@ parser.add_argument(
 parser.add_argument(
 	"arguments",
 	help=S(
-		"Optional arguments for the add, config, disable, remove, rename and set commands."
+		"Optional arguments for the add, config, disable, keyring, remove, rename and set commands."
 	),
 	nargs="*",
 )
@@ -159,6 +160,9 @@ elif args.command == "gui":
 	except OSError as exc:
 		print(f"Could not start howdy-gtk: {exc}")
 		sys.exit(1)
+elif args.command == "keyring":
+	from . import keyring
+	keyring.run()
 elif args.command == "list":
 	from . import list
 	list.run()

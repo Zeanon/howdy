@@ -11,13 +11,17 @@ so neither a bus nor polkit is needed.
 """
 
 import asyncio
+import base64
 import builtins
 import contextlib
+import ctypes
 import importlib
 import io
 import itertools
 import json
 import os
+import select
+import pty
 import pwd
 import re
 import shutil
@@ -35,6 +39,7 @@ PLACEHOLDERS = {
 	"version": "test",
 	"config_dir": f"{WORK_DIR}/etc",
 	"user_models_dir": f"{WORK_DIR}/models",
+	"credentials_socket": f"{WORK_DIR}/credentials.sock",
 	"openvino_cache_dir": f"{WORK_DIR}/cache",
 	"dlib_data_dir": f"{WORK_DIR}/dlib",
 	"openvino_data_dir": f"{WORK_DIR}/openvino",
@@ -852,6 +857,220 @@ async def comparing():
 COMPARE_ERROR = management_module.COMPARE_ERROR
 NOT_AUTHORIZED_ERROR = management_module.NOT_AUTHORIZED_ERROR
 asyncio.run(comparing())
+
+
+async def keyring_secret():
+	"""The password of the wallet is sealed through the credential service of systemd and kept next to the models"""
+	own = "root"
+	models_dir = os.path.join(WORK_DIR, "models")
+	shutil.rmtree(models_dir, ignore_errors=True)
+	os.makedirs(models_dir, mode=0o700)
+	log = os.path.join(WORK_DIR, "credentials.log")
+	for leftover in (log, os.path.join(WORK_DIR, "credentials.sock")):
+		if os.path.exists(leftover):
+			os.unlink(leftover)
+
+	original = management_module.check_authorization
+
+	async def polkit(**kwargs):
+		pass
+
+	management_module.check_authorization = polkit
+	bus = Recorder({":1.9": 0})
+	interface = management_module.ManagementInterface(bus)
+
+	async def call(member, signature, body):
+		"""The reply of the method: its body, or the name of its error"""
+		bus.sent.clear()
+		message = Message(
+			destination="org.example.d", path="/p", interface="org.example.I", member=member,
+			signature=signature, body=body, sender=":1.9", serial=1,
+		)  # fmt: skip
+		await interface.methods[member][1](message)
+		reply = bus.sent[0]
+		if reply.message_type == MessageType.ERROR:
+			return reply.error_name
+		return reply.body
+
+	service = None
+	try:
+		path = os.path.join(models_dir, f"{own}.keyring")
+		check("the methods are there", [m in interface.methods for m in ("SetSecret", "HasSecret", "RemoveSecret")], [True] * 3)
+		check("nothing is stored at first", await call("HasSecret", "s", [own]), [False])
+
+		# Without the credential service the password is not stored
+		check("no service, no password", await call("SetSecret", "ss", [own, "correct horse"]), management_module.ADD_ERROR)
+		check("and no file", os.path.exists(path), False)
+
+		service = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_credentials.py"), os.path.join(WORK_DIR, "credentials.sock"), log])
+		for _ in range(100):
+			if os.path.exists(os.path.join(WORK_DIR, "credentials.sock")):
+				break
+			await asyncio.sleep(0.05)
+
+		check("the password is stored", await call("SetSecret", "ss", [own, "correct horse"]), [True])
+		check("and is there", await call("HasSecret", "s", [own]), [True])
+		check("with the right mode", oct(os.stat(path).st_mode & 0o777), "0o600")
+		with open(path) as handle:
+			sealed = handle.read()
+		check("sealed, not in the clear", "correct horse" in sealed, False)
+		with open(log) as handle:
+			check("sealed to the TPM under the name of the user", handle.read(), "io.systemd.Credentials.Encrypt howdy-keyring-root tpm2\n")
+		check("the call without the user name works", await call("HasSecret", "", []), [True])
+
+		check("an empty password is refused", await call("SetSecret", "ss", [own, ""]), management_module.ADD_ERROR)
+		check("so is one with a null byte", await call("SetSecret", "ss", [own, "a\0b"]), management_module.ADD_ERROR)
+		check("so is one that is too long", await call("SetSecret", "ss", [own, "x" * 513]), management_module.ADD_ERROR)
+		check("a refused one leaves the stored one", open(path).read(), sealed)
+		check("a name with a slash is refused", await call("SetSecret", "ss", ["../x", "a"]), management_module.ADD_ERROR)
+
+		check("the password is removed", await call("RemoveSecret", "s", [own]), [True])
+		check("and the file is gone", os.path.exists(path), False)
+		check("removing again is fine", await call("RemoveSecret", "s", [own]), [True])
+		check("nothing is stored any more", await call("HasSecret", "s", [own]), [False])
+	finally:
+		management_module.check_authorization = original
+		if service is not None:
+			service.terminate()
+			service.wait()
+
+
+asyncio.run(keyring_secret())
+
+
+def python_cli_keyring():
+	"""howdy keyring of the Python cli, against the management daemon and the stand-in for systemd"""
+	from howdy.cli import keyring
+
+	models_dir = os.path.join(WORK_DIR, "models")
+	shutil.rmtree(models_dir, ignore_errors=True)
+	os.makedirs(models_dir, mode=0o700)
+	path = os.path.join(models_dir, "root.keyring")
+	socket_path = os.path.join(WORK_DIR, "credentials.sock")
+	# The one of the service before would be taken for the new one
+	if os.path.exists(socket_path):
+		os.unlink(socket_path)
+
+	daemon_bus = Recorder({":1.9": 0})
+	interface = management_module.ManagementInterface(daemon_bus)
+
+	class DaemonBus:
+		"""The bus of the cli: its calls go to the daemon"""
+
+		def __init__(self, **kwargs):
+			pass
+
+		async def connect(self):
+			return self
+
+		def disconnect(self):
+			pass
+
+		async def call(self, message):
+			signature, method = interface.methods[message.member]
+			if message.signature != "s" + signature:
+				raise TypeError(f"{message.member} with the signature {message.signature}")
+			message.sender, message.serial = ":1.9", 1
+			daemon_bus.sent.clear()
+			await method(message)
+			return daemon_bus.sent[0]
+
+	async def allowed_here(**kwargs):
+		pass
+
+	libc = ctypes.CDLL(None)
+	# PR_GET_DUMPABLE at each line that is read
+	dumpable = []
+
+	class Input(io.StringIO):
+		def readline(self, *args):
+			dumpable.append(libc.prctl(3))
+			return super().readline(*args)
+
+	def cli(*arguments, typed="", yes=False):
+		"""(exit status, what is printed) of `howdy keyring <arguments>`, with the text as the input"""
+		builtins.howdy_args = types.SimpleNamespace(user="root", gui=False, plain=True, y=yes, arguments=list(arguments))
+		output = io.StringIO()
+		stdin, sys.stdin = sys.stdin, Input(typed)
+		# PR_SET_DUMPABLE, the call before has switched it off
+		libc.prctl(4, 1)
+		dumpable.clear()
+		try:
+			# The questions go to stderr
+			with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+				keyring.run()
+			code = 0
+		except SystemExit as exc:
+			code = exc.code
+		finally:
+			sys.stdin = stdin
+		return code, output.getvalue()
+
+	def said(result, text):
+		return result[0], text in result[1]
+
+	def stored():
+		"""The name and the password in the file of the stand-in"""
+		if not os.path.exists(path):
+			return None
+		with open(path) as handle:
+			return json.loads(base64.b64decode(handle.read()))
+
+	originals = (keyring.MessageBus, keyring.check_authorization, management_module.check_authorization)
+	keyring.MessageBus = DaemonBus
+	keyring.check_authorization = management_module.check_authorization = allowed_here
+	service = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_credentials.py"), socket_path, os.path.join(WORK_DIR, "credentials.log")])
+	try:
+		for _ in range(100):
+			if os.path.exists(socket_path):
+				break
+			time.sleep(0.05)
+
+		check("cli: an action is needed", said(cli(), "howdy keyring set, remove or status"), (1, True))
+		check("cli: nothing is stored", said(cli("status"), "No keyring password is stored for root"), (0, True))
+		check("cli: an empty password", said(cli("set", typed="\n"), "No password given"), (1, True))
+		check("cli: the password is stored", said(cli("set", typed="correct horse\nnot a part of it\n"), "The password is stored"), (0, True))
+		check("cli: the first line of the input", stored(), ["howdy-keyring-root", "correct horse"])
+		check("cli: the memory is closed to other programs when it is read", dumpable, [0])
+		check("cli: and it is said to be there", said(cli("status"), "A keyring password is stored for root"), (0, True))
+		check("cli: a stored password: set asks, n is no", said(cli("set", typed="n\nanother\n"), "This will replace the stored keyring password of root"), (1, True))
+		check("cli: and a closed input too", said(cli("set"), 'Interpreting as a "NO"'), (1, True))
+		check("cli: the old one is kept", stored(), ["howdy-keyring-root", "correct horse"])
+		check("cli: with yes it is replaced", said(cli("set", typed="y\nanother\n"), "The password is stored"), (0, True))
+		check("cli: by the line behind the answer", stored(), ["howdy-keyring-root", "another"])
+		result = cli("set", typed="once more\n", yes=True)
+		check("cli: set with -y does not ask", ("This will replace" in result[1], stored()), (False, ["howdy-keyring-root", "once more"]))
+		check("cli: the daemon refuses one that is too long", said(cli("set", typed="x" * 513, yes=True), "longer than 512 bytes"), (1, True))
+		check("cli: remove asks, n is no", said(cli("remove", typed="n\n"), 'Interpreting as a "NO"'), (1, True))
+		check("cli: and keeps it", os.path.exists(path), True)
+		check("cli: remove with yes", said(cli("remove", typed="y\n"), "The stored keyring password is deleted"), (0, True))
+		check("cli: and it is gone", os.path.exists(path), False)
+		result = cli("remove")
+		check("cli: nothing to remove", said(result, "No keyring password is stored for root"), (0, True))
+		check("cli: no question and nothing deleted", ("Do you want" in result[1], "is deleted" in result[1]), (False, False))
+		cli("set", typed="again\n")
+		check("cli: remove with -y does not ask", "Do you want" in cli("remove", yes=True)[1], False)
+		check("cli: and removes", os.path.exists(path), False)
+
+		builtins.howdy_args = types.SimpleNamespace(user="root", gui=True, plain=True, y=True, arguments=[])
+		check("windows: nothing is stored", keyring.run_for_gui("status"), False)
+		keyring.run_for_gui("set", "for the window")
+		check("windows: stored", (keyring.run_for_gui("status"), stored()), (True, ["howdy-keyring-root", "for the window"]))
+		keyring.run_for_gui("remove")
+		check("windows: removed", keyring.run_for_gui("status"), False)
+		try:
+			keyring.run_for_gui("set", "x" * 513)
+			failure = "none"
+		except RuntimeError as exc:
+			failure = str(exc)
+		check("windows: a failure is raised", "longer than 512 bytes" in failure, True)
+	finally:
+		keyring.MessageBus, keyring.check_authorization, management_module.check_authorization = originals
+		service.terminate()
+		service.wait()
+
+
+python_cli_keyring()
 
 print("--- the D-Bus policy")
 from xml.etree import ElementTree
@@ -2519,6 +2738,99 @@ check("no size set: the one of the camera", filled(0, 0), (640, 480))
 check("only the width: the shape is kept", filled(320, 0), (320, 240))
 check("only the height: the shape is kept", filled(0, 240), (320, 240))
 check("both set: as they are", filled(100, 100), (100, 100))
+# Both passwords at once at a terminal, as the autotype of a password manager types them
+TYPED = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from howdy.cli import keyring
+
+with keyring.hidden_input():
+	first = keyring.read_password("Password: ")
+	second = keyring.read_password("Repeat the password: ")
+print("read", first == second == "at once")
+"""
+
+
+def typed_at_once():
+	pid, terminal = pty.fork()
+	if pid == 0:
+		package = os.path.join(WORK_DIR, "pyhowdy")
+		os.execv(sys.executable, [sys.executable, "-c", TYPED, package])
+	shown = b""
+	typed = False
+	while select.select([terminal], [], [], 20)[0]:
+		try:
+			data = os.read(terminal, 4096)
+		except OSError:
+			break
+		if not data:
+			break
+		shown += data
+		if not typed and b"Password: " in shown:
+			os.write(terminal, b"at once\nat once\n")
+			typed = True
+	else:
+		os.kill(pid, signal.SIGKILL)
+	os.waitpid(pid, 0)
+	os.close(terminal)
+	return b"read True" in shown, b"at once" in shown
+
+
+check("two passwords in one go: read, and neither shown", typed_at_once(), (True, False))
+
+# A signal at the question for the password, the output goes into a file. The shell lives on
+# and shows the modes of the terminal afterwards
+ASKED = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from howdy.cli import keyring
+
+with open(sys.argv[2], "w") as handle:
+	handle.write(str(os.getpid()))
+with keyring.hidden_input():
+	keyring.read_password("Password: ")
+"""
+
+
+def ended_at_the_question(number):
+	pid_file = os.path.join(WORK_DIR, "asked.pid")
+	if os.path.exists(pid_file):
+		os.remove(pid_file)
+	package = os.path.join(WORK_DIR, "pyhowdy")
+	pid, terminal = pty.fork()
+	if pid == 0:
+		script = 'trap : QUIT TERM HUP; "$@" > /dev/null; stty -a'
+		command = [sys.executable, "-c", ASKED, package, pid_file]
+		os.execv("/bin/sh", ["sh", "-c", script, "sh", *command])
+	shown = b""
+	sent = False
+	while select.select([terminal], [], [], 20)[0]:
+		try:
+			data = os.read(terminal, 4096)
+		except OSError:
+			break
+		if not data:
+			break
+		shown += data
+		if not sent and b"Password: " in shown:
+			with open(pid_file) as handle:
+				os.kill(int(handle.read()), number)
+			sent = True
+	else:
+		os.kill(pid, signal.SIGKILL)
+	os.waitpid(pid, 0)
+	os.close(terminal)
+	modes = shown.split()
+	return sent, b"echo" in modes, b"-echo" in modes
+
+
+for number in (signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
+	check(
+		f"{number.name} at the password: asked on stderr, the echo is back",
+		ended_at_the_question(number),
+		(True, True, False),
+	)
+
 os.environ["PATH"] = original_path
 
 print("--- the cache directory of OpenVINO")

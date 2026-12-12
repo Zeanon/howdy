@@ -21,5 +21,8 @@ log_path = PurePath("@log_path@")
 # Define the absolute path to the Howdy data directory
 data_dir = PurePath("@data_dir@")
 
+# Define the absolute path to the credential service of systemd
+credentials_socket = PurePath("@credentials_socket@")
+
 # Python interpreter configured for this build
 python_path = PurePath("@python_path@")

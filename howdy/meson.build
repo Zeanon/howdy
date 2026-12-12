@@ -4,6 +4,8 @@ endif
 
 
 datadir = get_option('prefix') / get_option('datadir') / 'howdy'
+# Where systemd seals and unseals credentials (systemd-creds.socket)
+paths_dict += {'credentials_socket': '/run/systemd/io.systemd.Credentials'}
 py_conf = configuration_data(paths_dict)
 py_conf.set('data_dir', datadir)
 
@@ -109,8 +111,6 @@ dbus_conf_data = configuration_data({
 
 
 # <pam module>
-# Where systemd seals and unseals credentials (systemd-creds.socket)
-paths_dict += {'credentials_socket': '/run/systemd/io.systemd.Credentials'}
 pam_module_conf_data = configuration_data(paths_dict)
 pam_module_conf_data.set('config_file_path', config_path)
 
@@ -721,6 +721,10 @@ if need_py
 	endif
 
 	if need_py_management
+		py_top += [
+			'src/python/common/credentials.py',
+			'src/python/common/keyring_secret.py',
+		]
 		py_top += configure_file(
 			input: 'src/python/services/howdy_management_daemon.py',
 			output: 'howdy_management_daemon.py',
@@ -795,6 +799,11 @@ if need_py
 				configuration: service_conf_data,
 			),
 			'src/python/cli/disable.py',
+			configure_file(
+				input: 'src/python/cli/keyring.py',
+				output: 'keyring.py',
+				configuration: dbus_conf_data,
+			),
 			configure_file(
 				input: 'src/python/cli/list.py',
 				output: 'list.py',
