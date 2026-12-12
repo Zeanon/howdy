@@ -8,7 +8,10 @@
 #   add-error      Add fails
 #   remove-error   Remove fails
 #   rename-error   Rename fails
+#   secret-error   SetSecret fails
+# The password of the wallet is kept in the file of the models with ".secret" behind it.
 # Every call is logged as "<bus name of the caller> <method> <user>".
+import os
 import sys
 import json
 import asyncio
@@ -77,6 +80,21 @@ def handler(msg):
 		return error(msg, "No model with ID")
 	if current == "rename-error" and msg.member == "Rename":
 		return error(msg, "The model could not be renamed")
+
+	if current == "secret-error" and msg.member == "SetSecret":
+		return error(msg, "The credential service of systemd can not be reached")
+
+	secret_file = models_file + ".secret"
+	if msg.member == "SetSecret":
+		with open(secret_file, "w") as data:
+			data.write(msg.body[1])
+		return Message.new_method_return(msg, "b", [True])
+	if msg.member == "HasSecret":
+		return Message.new_method_return(msg, "b", [os.path.exists(secret_file)])
+	if msg.member == "RemoveSecret":
+		if os.path.exists(secret_file):
+			os.remove(secret_file)
+		return Message.new_method_return(msg, "b", [True])
 
 	models = load()
 

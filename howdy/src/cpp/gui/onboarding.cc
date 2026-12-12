@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <regex>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include <opencv2/core.hpp>
 
 #include "config.hh"
+#include "main_window.hh"
 #include "paths.hh"
 #include "process.hh"
 
@@ -228,9 +230,11 @@ Onboarding::Onboarding(const std::string& glade_path, Options options) : options
 	g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) { static_cast<Onboarding*>(data)->quit(); }), this);
 	g_signal_connect(window_, "delete_event", G_CALLBACK(on_window_closed), this);
 
-	for (int i = 0; i < 8; ++i) {
+	for (int i = 0; i < 9; ++i) {
 		slides_.push_back(widget(("slide" + std::to_string(i)).c_str()));
 	}
+
+	g_signal_connect(widget("keyringstorebutton"), "clicked", G_CALLBACK(on_keyring_store), this);
 
 	on_error_ = [this](const std::string& title, const std::string& detail) {
 		GtkWidget* dialog = gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "%s", title.c_str());
@@ -317,8 +321,10 @@ void Onboarding::go_next_slide() {
 		case 3: find_cameras(); break;
 		case 4: check_infrared_emitter(); break;
 		case 5: configure_camera(); break;
-		case 6: enable_next(); break;
-		case 7: finish(); break;
+		case 6:
+		// Optional, Next skips it
+		case 7: enable_next(); break;
+		case 8: finish(); break;
 		default: break;
 	}
 }
@@ -588,6 +594,81 @@ void Onboarding::create_model() {
 			}
 			return nullptr;
 		});
+}
+
+void Onboarding::on_keyring_store(GtkButton* /*button*/, gpointer data) {
+	static_cast<Onboarding*>(data)->store_keyring_password();
+}
+
+std::string Onboarding::typed_keyring_password() {
+	GtkWidget* result = widget("keyringresult");
+	std::string password = gtk_entry_get_text(GTK_ENTRY(widget("keyringentry")));
+	std::string repeated = gtk_entry_get_text(GTK_ENTRY(widget("keyringrepeat")));
+
+	if (password.empty()) {
+		set_label(result, S("No password given, nothing was stored"));
+	} else if (password != repeated) {
+		set_label(result, S("The passwords are not the same, nothing was stored"));
+		explicit_bzero(password.data(), password.size());
+		password.clear();
+	}
+	explicit_bzero(repeated.data(), repeated.size());
+	return password;
+}
+
+void Onboarding::store_keyring_password() {
+	std::string password = typed_keyring_password();
+	if (password.empty()) {
+		return;
+	}
+	explicit_bzero(password.data(), password.size());
+
+	const auto alive = alive_;
+	gtk_widget_set_sensitive(widget("keyringstorebutton"), FALSE);
+	// The question below belongs to this slide, it is not left until that is answered
+	gtk_widget_set_sensitive(widget("nextbutton"), FALSE);
+	client_.has_secret(user_, [this, alive](const ManagementResult& reply) {
+		if (!*alive) {
+			return;
+		}
+		const bool send = reply.ok && (!reply.flag || confirm_replacing_keyring_secret(GTK_WINDOW(window_)));
+		gtk_widget_set_sensitive(widget("nextbutton"), TRUE);
+		if (send) {
+			send_keyring_password();
+			return;
+		}
+		if (!reply.ok) {
+			set_label(widget("keyringresult"), std::string(S("Error while storing the password")) + ": " + reply.error);
+		} else {
+			set_label(widget("keyringresult"), S("The stored password was not replaced"));
+		}
+		gtk_widget_set_sensitive(widget("keyringstorebutton"), TRUE);
+	});
+}
+
+void Onboarding::send_keyring_password() {
+	std::string password = typed_keyring_password();
+	if (password.empty()) {
+		gtk_widget_set_sensitive(widget("keyringstorebutton"), TRUE);
+		return;
+	}
+
+	const auto alive = alive_;
+	client_.set_secret(user_, password, [this, alive](const ManagementResult& reply) {
+		if (!*alive) {
+			return;
+		}
+		gtk_widget_set_sensitive(widget("keyringstorebutton"), TRUE);
+		if (reply.ok) {
+			set_label(widget("keyringresult"), S("The password is stored"));
+			// Not kept in the window
+			gtk_entry_set_text(GTK_ENTRY(widget("keyringentry")), "");
+			gtk_entry_set_text(GTK_ENTRY(widget("keyringrepeat")), "");
+		} else {
+			set_label(widget("keyringresult"), std::string(S("Error while storing the password")) + ": " + reply.error);
+		}
+	});
+	explicit_bzero(password.data(), password.size());
 }
 
 void Onboarding::finish() {

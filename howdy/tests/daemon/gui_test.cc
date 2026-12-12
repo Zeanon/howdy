@@ -44,6 +44,38 @@ bool wait_for(const std::function<bool()>& condition, std::chrono::seconds timeo
 	return true;
 }
 
+// Answers the dialog with that title as soon as it is there, `asked` gets its text
+void answer_dialog(const char* title, GtkResponseType response, std::string& asked) {
+	struct Answer {
+		const char* title;
+		GtkResponseType response;
+		std::string* asked;
+	};
+	g_timeout_add(
+		20,
+		+[](gpointer data) -> gboolean {
+			auto* answer = static_cast<Answer*>(data);
+			gboolean waiting = G_SOURCE_CONTINUE;
+			GList* windows = gtk_window_list_toplevels();
+			for (GList* item = windows; item != nullptr && waiting == G_SOURCE_CONTINUE; item = item->next) {
+				if (!GTK_IS_MESSAGE_DIALOG(item->data) || gtk_widget_get_visible(GTK_WIDGET(item->data)) == FALSE ||
+					g_strcmp0(gtk_window_get_title(GTK_WINDOW(item->data)), answer->title) != 0) {
+					continue;
+				}
+				gchar* text = nullptr;
+				g_object_get(item->data, "text", &text, nullptr);
+				*answer->asked = text != nullptr ? text : "";
+				g_free(text);
+				gtk_dialog_response(GTK_DIALOG(item->data), answer->response);
+				delete answer; // NOLINT(cppcoreguidelines-owning-memory)
+				waiting = G_SOURCE_REMOVE;
+			}
+			g_list_free(windows);
+			return waiting;
+		},
+		new Answer{title, response, &asked}); // NOLINT(cppcoreguidelines-owning-memory)
+}
+
 // The stand-in for the management daemon reads its mode from a file
 void set_mode(const char* mode) {
 	std::ofstream(std::getenv("FAKE_MODE_FILE")) << mode << "\n";
@@ -163,6 +195,35 @@ int test_main_window() {
 	// What the face is saved with is checked at the end
 	action([&](auto done) { window.rename_model(1, "Renamed", seconds(1), "Model #1", done); });
 
+	std::cout << "step: the keyring tab\n";
+	{
+		const auto status = [&] { return std::string(gtk_label_get_text(GTK_LABEL(gtk_builder_get_object(window.builder(), "keyringstatus")))); };
+		action([&](auto done) { window.reload_keyring_status(done); });
+		std::cout << "keyring: " << status() << " | remove usable: "
+				  << (gtk_widget_get_sensitive(GTK_WIDGET(gtk_builder_get_object(window.builder(), "keyringremovebutton"))) != FALSE ? "yes" : "no") << "\n";
+		action([&](auto done) { window.set_keyring_secret("correct horse", done); });
+		std::cout << "keyring: " << status() << " | stored: " << (window.keyring_stored() ? "yes" : "no") << "\n";
+		set_mode("secret-error");
+		action([&](auto done) { window.set_keyring_secret("another one", done); });
+		set_mode("allow");
+		// A password is stored: the button asks before the dialog for a new one comes, and no ends it
+		std::string asked;
+		answer_dialog("Replace Keyring Password", GTK_RESPONSE_NO, asked);
+		gtk_button_clicked(GTK_BUTTON(gtk_builder_get_object(window.builder(), "keyringsetbutton")));
+		wait_for([&] { return !asked.empty() && !window.busy(); }, 5s);
+		std::cout << "keyring asked: " << asked << "\n";
+		// With yes the dialog for the new one follows, which is cancelled here
+		std::string confirmed;
+		std::string prompted;
+		answer_dialog("Replace Keyring Password", GTK_RESPONSE_YES, confirmed);
+		answer_dialog("Set Keyring Password", GTK_RESPONSE_CANCEL, prompted);
+		gtk_button_clicked(GTK_BUTTON(gtk_builder_get_object(window.builder(), "keyringsetbutton")));
+		wait_for([&] { return !prompted.empty() && !window.busy(); }, 5s);
+		std::cout << "keyring after yes: " << prompted << "\n";
+		action([&](auto done) { window.remove_keyring_secret(done); });
+		std::cout << "keyring: " << status() << " | stored: " << (window.keyring_stored() ? "yes" : "no") << "\n";
+	}
+
 	std::cout << "step: the video tab\n";
 	write_config("/dev/video42", "opencv");
 	auto* notebook = GTK_NOTEBOOK(gtk_builder_get_object(window.builder(), "notebook"));
@@ -265,6 +326,7 @@ int test_onboarding(int argc, char** argv) {
 	std::string certainty = "balanced";
 	bool infrared_no = false;
 	bool add_cancels = false;
+	bool use_keyring = false;
 	for (int i = 2; i < argc; ++i) {
 		if (std::strcmp(argv[i], "--v4l-dir") == 0 && i + 1 < argc) {
 			options.v4l_directory = argv[++i];
@@ -272,6 +334,8 @@ int test_onboarding(int argc, char** argv) {
 			certainty = argv[++i];
 		} else if (std::strcmp(argv[i], "--infrared-no") == 0) {
 			infrared_no = true;
+		} else if (std::strcmp(argv[i], "--keyring") == 0) {
+			use_keyring = true;
 		} else if (std::strcmp(argv[i], "--add-cancels") == 0) {
 			add_cancels = true;
 		} else if (std::strcmp(argv[i], "--helper") == 0 && i + 1 < argc) {
@@ -359,6 +423,39 @@ int test_onboarding(int argc, char** argv) {
 	if (!wait_for([&] { return sensitive("nextbutton"); })) {
 		std::cout << "next never became available\n";
 		return 0;
+	}
+	click("nextbutton");
+	std::cout << "slide: " << wizard.current_slide() << "\n";
+
+	// slide 7: the password of the wallet or keyring, which is skipped without --keyring
+	std::cout << "keyring slide: next usable: " << (sensitive("nextbutton") ? "yes" : "no") << "\n";
+	if (use_keyring) {
+		const auto result = [&] { return std::string(gtk_label_get_text(GTK_LABEL(wizard.widget("keyringresult")))); };
+		const auto type = [&](const char* id, const char* text) { gtk_entry_set_text(GTK_ENTRY(wizard.widget(id)), text); };
+		click("keyringstorebutton");
+		std::cout << "keyring result: " << result() << "\n";
+		type("keyringentry", "correct horse");
+		type("keyringrepeat", "another");
+		click("keyringstorebutton");
+		std::cout << "keyring result: " << result() << "\n";
+		type("keyringrepeat", "correct horse");
+		click("keyringstorebutton");
+		wait_for([&] { return result() == "The password is stored"; }, 5s);
+		std::cout << "keyring result: " << result() << "\n";
+		std::cout << "keyring entry emptied: " << (std::strlen(gtk_entry_get_text(GTK_ENTRY(wizard.widget("keyringentry")))) == 0 ? "yes" : "no") << "\n";
+		// Once more: it is asked about the one that is stored now
+		for (const auto response : {GTK_RESPONSE_NO, GTK_RESPONSE_YES}) {
+			type("keyringentry", "battery staple");
+			type("keyringrepeat", "battery staple");
+			std::string asked;
+			answer_dialog("Replace Keyring Password", response, asked);
+			click("keyringstorebutton");
+			std::cout << "keyring next while asked: " << (sensitive("nextbutton") ? "usable" : "locked") << "\n";
+			wait_for([&] { return !asked.empty() && sensitive("keyringstorebutton"); }, 5s);
+			std::cout << "keyring asked: " << asked << "\n";
+			std::cout << "keyring result: " << result() << "\n";
+			std::cout << "keyring next after the answer: " << (sensitive("nextbutton") ? "usable" : "locked") << "\n";
+		}
 	}
 	click("nextbutton");
 	std::cout << "slide: " << wizard.current_slide() << "\n";

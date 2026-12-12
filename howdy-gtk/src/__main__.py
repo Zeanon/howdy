@@ -93,6 +93,12 @@ class MainWindow(gtk.Window):
 			gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
 		)
 		self.opencvimage = self.builder.get_object("opencvimage")
+		self.keyringstatus = self.builder.get_object("keyringstatus")
+		self.keyringremovebutton = self.builder.get_object("keyringremovebutton")
+		self.builder.get_object("keyringsetbutton").connect(
+			"clicked", self.on_keyring_set
+		)
+		self.keyringremovebutton.connect("clicked", self.on_keyring_remove)
 
 		self.window.connect("destroy", self.exit)
 		self.window.connect("delete_event", self.exit)
@@ -162,6 +168,7 @@ class MainWindow(gtk.Window):
 		self.window.show_all()
 
 		self.load_model_list()
+		self.load_keyring_status()
 
 		# Start GTK main loop
 		gtk.main()
@@ -265,6 +272,11 @@ MainWindow.on_tree_button_press = tab_models.on_tree_button_press
 MainWindow.on_tree_popup_menu = tab_models.on_tree_popup_menu
 MainWindow.on_tree_closes_menu = tab_models.on_tree_closes_menu
 MainWindow.on_model_menu_item = tab_models.on_model_menu_item
+from . import tab_keyring
+
+MainWindow.on_keyring_set = tab_keyring.on_keyring_set
+MainWindow.on_keyring_remove = tab_keyring.on_keyring_remove
+MainWindow.load_keyring_status = tab_keyring.load_keyring_status
 from . import tab_video
 
 MainWindow.on_page_switch = tab_video.on_page_switch

@@ -1,0 +1,274 @@
+# The keyring tab of the Python window and the keyring step of its setup wizard, without the daemon:
+# the calls to the management daemon are replaced and the dialogs are answered from here.
+# Usage: python_gui_test.py <howdy-gtk/src> <work directory>   (needs a display and PyGObject)
+import os
+import shutil
+import sys
+import types
+
+SOURCE_DIR, WORK_DIR = sys.argv[1:3]
+
+# The package the way it is installed: the source files next to each other
+package_dir = os.path.join(WORK_DIR, "pygui", "howdy_gtk")
+shutil.rmtree(os.path.join(WORK_DIR, "pygui"), ignore_errors=True)
+os.makedirs(package_dir)
+for name in os.listdir(SOURCE_DIR):
+	if name.endswith(".py"):
+		shutil.copy(os.path.join(SOURCE_DIR, name), package_dir)
+open(os.path.join(package_dir, "__init__.py"), "a").close()
+sys.path.insert(0, os.path.join(WORK_DIR, "pygui"))
+
+# What the window takes from the howdy package
+calls = []
+fail_with = []
+
+
+def run_for_gui(action, password=None):
+	calls.append((action, password))
+	if fail_with and action != "status":
+		raise RuntimeError(fail_with[0])
+	return stored[0] if action == "status" else True
+
+
+stored = [False]
+modules = {}
+for name in (
+	"howdy",
+	"howdy.cli",
+	"howdy.cli.keyring",
+	"howdy.config_file",
+	"howdy.caller",
+	"howdy.enroll_helper",
+):
+	modules[name] = types.ModuleType(name)
+modules["howdy.cli.keyring"].run_for_gui = run_for_gui
+modules["howdy.cli"].keyring = modules["howdy.cli.keyring"]
+modules["howdy.config_file"].read_config = lambda *a, **k: {}
+modules["howdy.caller"].session_user = lambda: "tester"
+modules["howdy"].enroll_helper = modules["howdy.enroll_helper"]
+modules["howdy.enroll_helper"].EnrollCancelled = type(
+	"EnrollCancelled", (Exception,), {}
+)
+sys.modules.update(modules)
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk as gtk  # noqa: E402
+
+from howdy_gtk import onboarding, tab_keyring  # noqa: E402
+
+failures = 0
+
+
+def check(name, got, want):
+	global failures
+	if got == want:
+		print(f"PASS  {name}: {got}")
+	else:
+		failures += 1
+		print(f"FAIL  {name}: got {got!r}, expected {want!r}")
+
+
+glade_dir = os.path.join(SOURCE_DIR)
+
+
+def builder(name):
+	result = gtk.Builder()
+	result.add_from_file(os.path.join(glade_dir, name))
+	return result
+
+
+# --- the tab of the window
+main = builder("main.glade")
+for widget in ("keyringsetbutton", "keyringremovebutton", "keyringstatus"):
+	check(f"main.glade has {widget}", main.get_object(widget) is not None, True)
+
+
+class Window:
+	window = None
+	active_user = "tester"
+	keyringstatus = main.get_object("keyringstatus")
+	keyringremovebutton = main.get_object("keyringremovebutton")
+
+
+answers = {
+	"response": gtk.ResponseType.OK,
+	"replace": gtk.ResponseType.YES,
+	"texts": ("", ""),
+}
+shown = []
+
+
+def answer(dialog):
+	"""Fills the password fields of a dialog and answers it"""
+	shown.append(dialog.get_property("text") or dialog.get_property("title"))
+	if dialog.get_title() == "Replace Keyring Password":
+		return answers["replace"]
+	# The fields of the dialog are in a grid, from the top
+	entries = [
+		child
+		for box in dialog.get_content_area().get_children()
+		if isinstance(box, gtk.Grid)
+		for child in sorted(box.get_children(), key=lambda c: box.child_get_property(c, "top-attach"))
+		if isinstance(child, gtk.Entry)
+	]
+	for entry, text in zip(entries, answers["texts"]):
+		entry.set_text(text)
+	return answers["response"]
+
+
+gtk.MessageDialog.run = answer
+
+window = Window()
+tab_keyring.load_keyring_status(window)
+check(
+	"nothing stored",
+	window.keyringstatus.get_text(),
+	"No keyring password is stored for tester",
+)
+check("so nothing to delete", window.keyringremovebutton.get_sensitive(), False)
+stored[0] = True
+tab_keyring.load_keyring_status(window)
+check(
+	"a stored password is shown",
+	window.keyringstatus.get_text(),
+	"A keyring password is stored for tester",
+)
+check("and can be deleted", window.keyringremovebutton.get_sensitive(), True)
+
+calls.clear()
+answers["texts"] = ("", "")
+tab_keyring.on_keyring_set(window, None)
+check("an empty password is not stored", [c for c in calls if c[0] == "set"], [])
+answers["texts"] = ("correct horse", "another")
+tab_keyring.on_keyring_set(window, None)
+check(
+	"a password that is not repeated is not stored",
+	[c for c in calls if c[0] == "set"],
+	[],
+)
+answers["texts"] = ("correct horse", "correct horse")
+tab_keyring.on_keyring_set(window, None)
+check(
+	"the password is stored",
+	[c for c in calls if c[0] == "set"],
+	[("set", "correct horse")],
+)
+# A password is stored: asked first, and no asks for nothing else
+answers["replace"] = gtk.ResponseType.NO
+calls.clear()
+before = len(shown)
+tab_keyring.on_keyring_set(window, None)
+check(
+	"a stored password is not replaced without a yes",
+	([c for c in calls if c[0] == "set"], len(shown) - before),
+	([], 1),
+)
+answers["replace"] = gtk.ResponseType.YES
+answers["response"] = gtk.ResponseType.CANCEL
+calls.clear()
+tab_keyring.on_keyring_set(window, None)
+check("cancel stores nothing", [c for c in calls if c[0] == "set"], [])
+
+calls.clear()
+tab_keyring.on_keyring_remove(window, None)
+check("cancel deletes nothing", [c for c in calls if c[0] == "remove"], [])
+answers["response"] = gtk.ResponseType.OK
+tab_keyring.on_keyring_remove(window, None)
+check(
+	"the password is deleted",
+	[c for c in calls if c[0] == "remove"],
+	[("remove", None)],
+)
+
+fail_with.append("The credential service of systemd can not be reached")
+before = len(shown)
+answers["texts"] = ("correct horse", "correct horse")
+tab_keyring.on_keyring_set(window, None)
+# The question about replacing and the dialog that asks for the password come first
+check(
+	"a failure is shown",
+	shown[before + 2 :],
+	["Error while storing the password"],
+)
+fail_with.clear()
+
+# --- the step of the setup wizard
+wizard = builder("onboarding.glade")
+for widget in [f"slide{i}" for i in range(9)] + [
+	"keyringentry",
+	"keyringrepeat",
+	"keyringstorebutton",
+	"keyringresult",
+]:
+	check(f"onboarding.glade has {widget}", wizard.get_object(widget) is not None, True)
+
+
+class Wizard:
+	builder = wizard
+	window = None
+
+	on_keyring_store = onboarding.OnboardingWindow.on_keyring_store
+
+
+def type_into(entry, text):
+	wizard.get_object(entry).set_text(text)
+
+
+def result():
+	return wizard.get_object("keyringresult").get_text()
+
+
+calls.clear()
+step = Wizard()
+step.on_keyring_store(None)
+check("wizard: an empty password", result(), "No password given, nothing was stored")
+type_into("keyringentry", "correct horse")
+type_into("keyringrepeat", "another")
+step.on_keyring_store(None)
+check(
+	"wizard: not repeated",
+	result(),
+	"The passwords are not the same, nothing was stored",
+)
+type_into("keyringrepeat", "correct horse")
+step.on_keyring_store(None)
+check(
+	"wizard: stored",
+	(result(), [c for c in calls if c[0] == "set"]),
+	("The password is stored", [("set", "correct horse")]),
+)
+check(
+	"wizard: the fields are emptied",
+	(
+		wizard.get_object("keyringentry").get_text(),
+		wizard.get_object("keyringrepeat").get_text(),
+	),
+	("", ""),
+)
+# Once more, with one stored: no keeps it
+stored[0] = True
+answers["replace"] = gtk.ResponseType.NO
+calls.clear()
+type_into("keyringentry", "battery staple")
+type_into("keyringrepeat", "battery staple")
+step.on_keyring_store(None)
+check(
+	"wizard: a stored password is not replaced without a yes",
+	(result(), [c for c in calls if c[0] == "set"]),
+	("The stored password was not replaced", []),
+)
+answers["replace"] = gtk.ResponseType.YES
+fail_with.append("not allowed")
+type_into("keyringentry", "x")
+type_into("keyringrepeat", "x")
+step.on_keyring_store(None)
+check(
+	"wizard: a failure is shown",
+	result().startswith("Error while storing the password"),
+	True,
+)
+
+print("all checks passed" if failures == 0 else f"{failures} checks failed")
+sys.exit(1 if failures else 0)

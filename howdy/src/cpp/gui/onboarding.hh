@@ -28,7 +28,8 @@ struct CameraInfo {
 //   0 welcome            4 is the infrared emitter flashing?
 //   1 dlib data files    5 create a face model
 //   2 OpenVINO data      6 certainty policy
-//   3 find the camera    7 done
+//   3 find the camera    7 password of the wallet or keyring (optional)
+//                        8 done
 class Onboarding {
   public:
 	struct Options {
@@ -84,6 +85,7 @@ class Onboarding {
 	static void on_scan_button(GtkButton* button, gpointer data);
 	static void on_infrared_yes(GtkButton* button, gpointer data);
 	static void on_infrared_no(GtkButton* button, gpointer data);
+	static void on_keyring_store(GtkButton* button, gpointer data);
 	static gboolean on_scanned(gpointer data);
 	static gboolean on_window_closed(GtkWidget* widget, GdkEvent* event, gpointer data);
 
@@ -97,6 +99,11 @@ class Onboarding {
 	void check_infrared_emitter();
 	void configure_camera();
 	void create_model();
+	// Asks before a stored password is replaced, then sends the one of the fields
+	void store_keyring_password();
+	void send_keyring_password();
+	// The password of the two fields, empty (and the reason is shown) if it can not be stored
+	[[nodiscard]] std::string typed_keyring_password();
 	void finish();
 
 	// The camera that is selected in the list of slide 3, false if there is none

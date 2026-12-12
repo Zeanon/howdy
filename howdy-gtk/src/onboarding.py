@@ -1,5 +1,6 @@
 import os
 import re
+import builtins
 import sys
 import time
 import fcntl
@@ -13,10 +14,17 @@ from .i18n import S
 from . import paths_factory
 from howdy import enroll_helper  # type: ignore
 from howdy.config_file import read_config  # type: ignore
+from howdy.caller import session_user  # type: ignore
+from howdy.cli import keyring  # type: ignore
+from .tab_keyring import confirm_replacing
+from collections import namedtuple
 
 from gi.repository import Gtk as gtk
 from gi.repository import GLib as glib
 from gi.repository import Pango as pango
+
+
+Args = namedtuple("args", ["y", "gui", "plain", "user", "arguments"])
 
 
 def privileged(argv):
@@ -97,7 +105,11 @@ class OnboardingWindow(gtk.Window):
 			self.builder.get_object("slide5"),
 			self.builder.get_object("slide6"),
 			self.builder.get_object("slide7"),
+			self.builder.get_object("slide8"),
 		]
+		self.builder.get_object("keyringstorebutton").connect(
+			"clicked", self.on_keyring_store
+		)
 
 		self.window.show_all()
 		self.window.resize(500, 400)
@@ -123,7 +135,9 @@ class OnboardingWindow(gtk.Window):
 			4: self.check_infrared_emitter,
 			5: self.configure_camera,
 			6: self.enable_next,
-			7: self.finish,
+			# Optional, Next skips it
+			7: self.enable_next,
+			8: self.finish,
 		}.get(self.window.current_slide)
 		if step is not None:
 			step()
@@ -540,6 +554,35 @@ class OnboardingWindow(gtk.Window):
 			print,
 			saved,
 		)
+
+	def on_keyring_store(self, button):
+		"""Store the password of the wallet or keyring. The slide can be left without it."""
+		result = self.builder.get_object("keyringresult")
+		password = self.builder.get_object("keyringentry").get_text()
+		repeated = self.builder.get_object("keyringrepeat").get_text()
+		if not password:
+			result.set_text(S("No password given, nothing was stored"))
+		elif password != repeated:
+			result.set_text(S("The passwords are not the same, nothing was stored"))
+		else:
+			try:
+				builtins.howdy_args = Args(
+					y=True,
+					gui=True,
+					plain=True,
+					user=session_user(),
+					arguments=[],
+				)
+				if keyring.run_for_gui("status") and not confirm_replacing(self.window):
+					result.set_text(S("The stored password was not replaced"))
+					return
+				keyring.run_for_gui("set", password)
+				result.set_text(S("The password is stored"))
+				# Not kept in the window
+				self.builder.get_object("keyringentry").set_text("")
+				self.builder.get_object("keyringrepeat").set_text("")
+			except Exception as exc:
+				result.set_text(S("Error while storing the password") + f": {exc}")
 
 	def enable_next(self):
 		self.nextbutton.set_sensitive(True)

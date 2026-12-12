@@ -98,6 +98,7 @@ OPENVINO_DIR=/usr/local/lib/x86_64-linux-gnu/Howdy/.venv/lib/python3.13/site-pac
 - `fake_credentials.py`: stand-in for the service of systemd that seals and unseals credentials
 - `enroll_test.cc`: runs the guided capture of `howdy add` with short timings
 - `gui_test.cc`, `fake_management.py`: the driver of `run_gui.sh` and the stand-in for the management daemon
+- `python_gui_test.py`: the keyring tab and the keyring step of the wizard of the Python windows, without the daemon, run by `run_gui.sh`
 - `dialog_check.sh`: looks at the enrollment dialog from outside (its parent window, clicking "Cancel")
 - `crop_face.py`: cuts one face out of an example image for the enrollment tests
 - `mkconf.py`, `mkmodel.py`: write a test config and a face model

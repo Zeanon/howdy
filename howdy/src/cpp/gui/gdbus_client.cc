@@ -16,6 +16,8 @@ constexpr gint TIMEOUT_MSEC = 300 * 1000;
 
 struct Pending {
 	ManagementClient::Callback callback;
+	// The reply is an answer, not a success flag: false is no failure
+	bool asks = false;
 };
 
 void on_reply(GObject* source, GAsyncResult* async_result, gpointer data) {
@@ -35,7 +37,8 @@ void on_reply(GObject* source, GAsyncResult* async_result, gpointer data) {
 		} else if (g_variant_is_of_type(reply, G_VARIANT_TYPE("(b)"))) {
 			gboolean success = FALSE;
 			g_variant_get(reply, "(b)", &success);
-			result.ok = success;
+			result.ok = success || pending->asks;
+			result.flag = success != FALSE;
 			if (!result.ok) {
 				result.error = "The management daemon did not accept the request";
 			}
@@ -64,7 +67,7 @@ ManagementClient::~ManagementClient() {
 	}
 }
 
-void ManagementClient::call(const char* method, GVariant* parameters, Callback callback) {
+void ManagementClient::call(const char* method, GVariant* parameters, Callback callback, bool asks) {
 	if (connection_ == nullptr) {
 		GError* error = nullptr;
 		connection_ = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &error);
@@ -87,7 +90,7 @@ void ManagementClient::call(const char* method, GVariant* parameters, Callback c
 		}
 	}
 
-	auto* pending = new Pending{std::move(callback)}; // NOLINT(cppcoreguidelines-owning-memory)
+	auto* pending = new Pending{std::move(callback), asks}; // NOLINT(cppcoreguidelines-owning-memory)
 	g_dbus_connection_call(
 		connection_, howdy::paths::MANAGEMENT_BUS, howdy::paths::MANAGEMENT_PATH, howdy::paths::MANAGEMENT_INTERFACE, method, parameters, nullptr,
 		G_DBUS_CALL_FLAGS_NONE, TIMEOUT_MSEC, nullptr, on_reply, pending);
@@ -112,6 +115,18 @@ void ManagementClient::rename(
 	call(
 		"Rename", g_variant_new("(sxsxs)", user.c_str(), static_cast<gint64>(id), expected_label.c_str(), static_cast<gint64>(expected_time), label.c_str()),
 		std::move(callback));
+}
+
+void ManagementClient::has_secret(const std::string& user, Callback callback) {
+	call("HasSecret", g_variant_new("(s)", user.c_str()), std::move(callback), true);
+}
+
+void ManagementClient::set_secret(const std::string& user, const std::string& secret, Callback callback) {
+	call("SetSecret", g_variant_new("(ss)", user.c_str(), secret.c_str()), std::move(callback));
+}
+
+void ManagementClient::remove_secret(const std::string& user, Callback callback) {
+	call("RemoveSecret", g_variant_new("(s)", user.c_str()), std::move(callback));
 }
 
 } // namespace gtkui

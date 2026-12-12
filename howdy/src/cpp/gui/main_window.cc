@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <stdexcept>
 #include <utility>
@@ -51,6 +52,16 @@ std::vector<ModelRow> parse_model_list(const std::string& json) {
 		rows.push_back({std::to_string(number), created.data(), model.at("label").get<std::string>(), number, static_cast<std::int64_t>(seconds)});
 	}
 	return rows;
+}
+
+bool confirm_replacing_keyring_secret(GtkWindow* parent) {
+	GtkWidget* dialog = gtk_message_dialog_new(
+		parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO, "%s", S("A keyring password is already stored. Do you want to replace it?"));
+	gtk_window_set_title(GTK_WINDOW(dialog), S("Replace Keyring Password"));
+	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_NO);
+	const gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+	gtk_widget_destroy(dialog);
+	return response == GTK_RESPONSE_YES;
 }
 
 MainWindow::MainWindow(const std::string& glade_path) {
@@ -117,6 +128,13 @@ MainWindow::MainWindow(const std::string& glade_path) {
 	gtk_container_add(GTK_CONTAINER(gtk_builder_get_object(builder_, "modellistbox")), tree_view_);
 
 	build_model_menu();
+
+	g_signal_connect(
+		gtk_builder_get_object(builder_, "keyringsetbutton"), "clicked",
+		G_CALLBACK(+[](GtkButton* /*button*/, gpointer data) { static_cast<MainWindow*>(data)->ask_for_keyring_secret(); }), this);
+	g_signal_connect(
+		gtk_builder_get_object(builder_, "keyringremovebutton"), "clicked",
+		G_CALLBACK(+[](GtkButton* /*button*/, gpointer data) { static_cast<MainWindow*>(data)->ask_to_remove_keyring_secret(); }), this);
 
 	video_ = std::make_unique<VideoPreview>(builder_);
 
@@ -453,6 +471,148 @@ void MainWindow::ask_to_delete_model() {
 	}
 }
 
+void MainWindow::ask_for_keyring_secret() {
+	if (busy_) {
+		return;
+	}
+
+	// Asked anew, the command line may have stored one meanwhile
+	set_busy(true);
+	const auto alive = alive_;
+	client_.has_secret(user_, [this, alive](const ManagementResult& result) {
+		if (!*alive) {
+			return;
+		}
+		set_busy(false);
+		if (!result.ok) {
+			error(S("Error while storing the password"), result.error);
+		} else if (!result.flag || confirm_replacing_keyring_secret(GTK_WINDOW(window_))) {
+			prompt_for_keyring_secret();
+		}
+	});
+}
+
+void MainWindow::prompt_for_keyring_secret() {
+	GtkWidget* dialog = gtk_message_dialog_new(
+		GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL, "%s", S("Please enter the password of your wallet or keyring"));
+	gtk_window_set_title(GTK_WINDOW(dialog), S("Set Keyring Password"));
+	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
+
+	// A label for each field: a placeholder is gone once something is typed, and two rows of dots look alike
+	GtkWidget* grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+	gtk_widget_set_margin_start(grid, 10);
+	gtk_widget_set_margin_end(grid, 10);
+	gtk_widget_set_margin_top(grid, 6);
+	gtk_widget_set_margin_bottom(grid, 12);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), grid, FALSE, FALSE, 0);
+
+	GtkWidget* entries[2];
+	const char* labels[2] = {S("Password"), S("Repeat the password")};
+	for (int i = 0; i < 2; ++i) {
+		GtkWidget* label = gtk_label_new(labels[i]);
+		gtk_label_set_xalign(GTK_LABEL(label), 1.0F);
+		gtk_grid_attach(GTK_GRID(grid), label, 0, i, 1, 1);
+		entries[i] = gtk_entry_new();
+		gtk_entry_set_visibility(GTK_ENTRY(entries[i]), FALSE);
+		gtk_entry_set_input_purpose(GTK_ENTRY(entries[i]), GTK_INPUT_PURPOSE_PASSWORD);
+		gtk_entry_set_width_chars(GTK_ENTRY(entries[i]), 24);
+		gtk_widget_set_hexpand(entries[i], TRUE);
+		g_signal_connect(
+			entries[i], "activate",
+			G_CALLBACK(+[](GtkWidget* /*entry*/, gpointer dialog_data) { gtk_dialog_response(GTK_DIALOG(dialog_data), GTK_RESPONSE_OK); }), dialog);
+		gtk_grid_attach(GTK_GRID(grid), entries[i], 1, i, 1, 1);
+	}
+	gtk_widget_show_all(dialog);
+
+	const gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+	std::string password = gtk_entry_get_text(GTK_ENTRY(entries[0]));
+	std::string repeated = gtk_entry_get_text(GTK_ENTRY(entries[1]));
+	// The text of the fields is gone with the dialog
+	gtk_entry_set_text(GTK_ENTRY(entries[0]), "");
+	gtk_entry_set_text(GTK_ENTRY(entries[1]), "");
+	gtk_widget_destroy(dialog);
+
+	if (response == GTK_RESPONSE_OK) {
+		if (password.empty()) {
+			error(S("No password given, nothing was stored"), "");
+		} else if (password != repeated) {
+			error(S("The passwords are not the same, nothing was stored"), "");
+		} else {
+			set_keyring_secret(password);
+		}
+	}
+	explicit_bzero(password.data(), password.size());
+	explicit_bzero(repeated.data(), repeated.size());
+}
+
+void MainWindow::ask_to_remove_keyring_secret() {
+	if (busy_) {
+		return;
+	}
+
+	GtkWidget* dialog = gtk_message_dialog_new(
+		GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL, "%s",
+		S("Are you sure you want to delete the stored keyring password?"));
+	gtk_window_set_title(GTK_WINDOW(dialog), S("Confirm Password Deletion"));
+	const gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+	gtk_widget_destroy(dialog);
+
+	if (response == GTK_RESPONSE_OK) {
+		remove_keyring_secret();
+	}
+}
+
+void MainWindow::reload_keyring_status(std::function<void()> done) {
+	const auto alive = alive_;
+	client_.has_secret(user_, [this, alive, done = std::move(done)](const ManagementResult& result) {
+		if (!*alive) {
+			return;
+		}
+		keyring_stored_ = result.ok && result.flag;
+		const std::string text = !result.ok ? std::string(S("Could not read the state: ")) + result.error
+											: (keyring_stored_ ? S("A keyring password is stored for ") : S("No keyring password is stored for ")) + user_;
+		gtk_label_set_text(GTK_LABEL(gtk_builder_get_object(builder_, "keyringstatus")), text.c_str());
+		gtk_widget_set_sensitive(GTK_WIDGET(gtk_builder_get_object(builder_, "keyringremovebutton")), keyring_stored_ ? TRUE : FALSE);
+		if (done) {
+			done();
+		}
+	});
+}
+
+void MainWindow::set_keyring_secret(const std::string& secret, std::function<void()> done) {
+	set_busy(true);
+	const auto alive = alive_;
+	client_.set_secret(user_, secret, [this, alive, done = std::move(done)](const ManagementResult& result) {
+		if (!*alive) {
+			return;
+		}
+		set_busy(false);
+
+		if (!result.ok) {
+			error(S("Error while storing the password"), result.error);
+		}
+		reload_keyring_status(done);
+	});
+}
+
+void MainWindow::remove_keyring_secret(std::function<void()> done) {
+	set_busy(true);
+	const auto alive = alive_;
+	client_.remove_secret(user_, [this, alive, done = std::move(done)](const ManagementResult& result) {
+		if (!*alive) {
+			return;
+		}
+		set_busy(false);
+
+		if (!result.ok) {
+			error(S("Error while deleting the password"), result.error);
+		}
+		reload_keyring_status(done);
+	});
+}
+
 void MainWindow::start(std::function<void()> done) {
 	// Listing the models needs the same permission as everything else here
 	reload_models(
@@ -461,6 +621,7 @@ void MainWindow::start(std::function<void()> done) {
 				on_no_models_();
 			} else if (authorized_ && window_ != nullptr) {
 				gtk_widget_show_all(window_);
+				reload_keyring_status();
 			}
 			if (done) {
 				done();

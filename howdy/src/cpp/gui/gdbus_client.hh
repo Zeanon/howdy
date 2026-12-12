@@ -16,6 +16,8 @@ struct ManagementResult {
 	std::string error;
 	// The JSON of the list
 	std::string reply;
+	// The answer of a call that asks a yes or no question (the success flag is for the other calls)
+	bool flag = false;
 };
 
 // The client of the management daemon.
@@ -45,8 +47,13 @@ class ManagementClient {
 	void rename(
 		const std::string& user, std::int64_t id, const std::string& expected_label, std::int64_t expected_time, const std::string& label, Callback callback);
 
+	// The password of the wallet or keyring, sealed to the TPM by the daemon. It only goes in.
+	void has_secret(const std::string& user, Callback callback);
+	void set_secret(const std::string& user, const std::string& secret, Callback callback);
+	void remove_secret(const std::string& user, Callback callback);
+
   private:
-	void call(const char* method, GVariant* parameters, Callback callback);
+	void call(const char* method, GVariant* parameters, Callback callback, bool asks = false);
 
 	GDBusConnection* connection_ = nullptr;
 };

@@ -28,6 +28,9 @@ struct ModelRow {
 // (seconds since 1970) and "label". Throws std::runtime_error.
 std::vector<ModelRow> parse_model_list(const std::string& json);
 
+// Asks whether the stored password of the wallet or keyring is to be replaced, no is the default
+bool confirm_replacing_keyring_secret(GtkWindow* parent);
+
 // The configuration window: the face models, the camera and the about page
 class MainWindow {
   public:
@@ -98,6 +101,15 @@ class MainWindow {
 	void
 	rename_model(std::int64_t id, const std::string& expected_label, std::int64_t expected_time, const std::string& label, std::function<void()> done = {});
 
+	// The password of the wallet or keyring. The state is shown in the tab, a failure of the
+	// password goes to the error handler.
+	void reload_keyring_status(std::function<void()> done = {});
+	void set_keyring_secret(const std::string& secret, std::function<void()> done = {});
+	void remove_keyring_secret(std::function<void()> done = {});
+	[[nodiscard]] bool keyring_stored() const {
+		return keyring_stored_;
+	}
+
   private:
 	static void on_page_switch(GtkNotebook* notebook, GtkWidget* page, guint page_number, gpointer data);
 	static void on_model_add(GtkButton* button, gpointer data);
@@ -109,6 +121,9 @@ class MainWindow {
 	void ask_for_model_name();
 	void ask_to_delete_model();
 	void ask_to_rename_model();
+	void ask_for_keyring_secret();
+	void prompt_for_keyring_secret();
+	void ask_to_remove_keyring_secret();
 	void build_model_menu();
 	[[nodiscard]] const ModelRow* row_of(const std::string& id) const;
 	void show_model_menu(GdkRectangle rect);
@@ -132,6 +147,7 @@ class MainWindow {
 	ModelEnroller enroller_{client_, user_};
 	std::vector<ModelRow> models_;
 	bool busy_ = false;
+	bool keyring_stored_ = false;
 	bool authorized_ = false;
 	// The last list of the models could be read
 	bool listed_ = false;
