@@ -296,6 +296,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		max_password_tries = config_tries(config.get_int("password", "max_tries"));
 		max_enter_tries = config_tries(config.get_int("password", "max_enter_tries"));
 		bool password_nodelay = config.get_bool("password", "nodelay");
+		bool use_first_pass = false;
 		std::chrono::seconds password_delay = str_to_delay(config.get_non_empty("password", "delay"), "password delay");
 		Workaround workaround = get_workaround(config.get_non_empty("core", "workaround"));
 
@@ -357,6 +358,9 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				password_nodelay = true;
 			} else if (arg.starts_with("password:nodelay=")) {
 				password_nodelay = str_to_bool(arg.substr(17, arg.length()));
+			} else if (arg == "password:use_first_pass") {
+				use_first_pass = true;
+				password_args.push_back(argv[i] + 9);
 			} else if (arg == "init-message") {
 				init_message = true;
 			} else if (arg.starts_with("init-message=")) {
@@ -451,8 +455,19 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		// (sudo, su), not when it asks in its own window, as the lock screen does
 		at_terminal = terminal.attach();
 
+		// use_first_pass: the password of a module before is tried once, without one none is asked for. libpam
+		// only reads that option from the arguments of this module, so passing it on to pam_unix is not enough
+		if (password && use_first_pass) {
+			const void* token = nullptr;
+			password = pam_get_item(pamh, PAM_AUTHTOK, &token) == PAM_SUCCESS && token != nullptr;
+			max_password_tries = 1;
+		}
+		// Nothing is shown or ended for a prompt that does not come
+		prompt = password && !use_first_pass;
+
 		// Save the original terminal flags to they can be reset after password
-		if (password) {
+		// Only for a prompt: putting them back discards what was typed ahead
+		if (prompt) {
 			terminal.save_flags();
 		}
 
@@ -702,7 +717,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 						pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
 					}
 				}
-				auto delay = password_nodelay ? std::chrono::seconds(0) : password_delay;
+				auto delay = password_nodelay || !prompt ? std::chrono::seconds(0) : password_delay;
 				if ((rc == PAM_AUTHTOK_ERR || rc == PAM_CONV_ERR) && retries < max_password_tries) {
 					delay = std::max<std::chrono::seconds>(delay, NO_ANSWER_DELAY);
 				}
@@ -715,7 +730,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 						keep_running = !terminate && confirmation_type == ConfirmationType::Unset;
 					}
 				}
-				if (keep_running) {
+				if (keep_running && prompt) {
 					if (retries > 1 && blank_lines) {
 						conv_function(PAM_TEXT_INFO, "");
 					}
@@ -856,7 +871,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		 * EnterDevice
 		 * ---------------------------------------------------------------
 		 */
-		if (workaround == Workaround::Input && password && euidaccess("/dev/uinput", W_OK | R_OK) == 0) {
+		if (workaround == Workaround::Input && prompt && euidaccess("/dev/uinput", W_OK | R_OK) == 0) {
 			try {
 				enter_device.emplace();
 			} catch (const std::runtime_error& err) {
@@ -972,7 +987,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		 * finished unsuccessfully.
 		 */
 
-		pass_task.stop(timeouted);
+		// Only a prompt is ended by force, a check of a password without one is waited for
+		pass_task.stop(timeouted && prompt);
 		// The prompt was ended by force
 		if (timeouted) {
 			terminal.restore_flags();
@@ -1049,6 +1065,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	std::chrono::seconds fingerprint_timeout{};
 
 	bool password{};
+	// The password is asked for, not only checked as it is there (password:use_first_pass)
+	bool prompt{};
 
 	std::function<int(int, const char*)> conv_function;
 
@@ -1244,7 +1262,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		// same time.
 		bool separated = false;
 		const auto separate = [this, &separated] {
-			if (!separated && password && blank_lines) {
+			if (!separated && prompt && blank_lines) {
 				conv_function(PAM_TEXT_INFO, "");
 				conv_function(PAM_TEXT_INFO, "");
 			}
@@ -1336,7 +1354,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		}
 
 		// A method may answer before the password prompt is there, its messages would come first then
-		if (password && (init_message || detection_notice || blank_lines)) {
+		if (prompt && (init_message || detection_notice || blank_lines)) {
 			std::unique_lock<std::mutex> lock(mutx);
 			convar.wait_until(lock, auth_started + PROMPT_WAIT, [this] { return terminate || confirmation_type != ConfirmationType::Unset; });
 		}
@@ -1354,7 +1372,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		}
 		if (detection_notice) {
 			print_detection_notices();
-		} else if (password && blank_lines && (method_available(face_auth, face_availability) || method_available(fingerprint, fingerprint_availability))) {
+		} else if (prompt && blank_lines && (method_available(face_auth, face_availability) || method_available(fingerprint, fingerprint_availability))) {
 			conv_function(PAM_TEXT_INFO, "");
 		}
 
@@ -1467,13 +1485,14 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		switch (workaround) {
 			// UNSAFE: We cancel the thread using pthread, pam_get_authtok seems to be
 			// a cancellation point
-			case Workaround::Native: pass_task_ptr->stop(true); break;
+			// Without a prompt the check of the password is waited for
+			case Workaround::Native: pass_task_ptr->stop(prompt); break;
 			case Workaround::Input:
 				// Only for a prompt that is open: an Enter without one goes to whatever has the focus. A task that
 				// waits after a wrong password ends by itself, it is given the time for that. pam_unix does not tell
 				// whether it still asks: while it checks a password that was sent, for longer than this, an Enter is
 				// pressed without a prompt.
-				if (password && pass_task_ptr->active() && pass_task_ptr->wait(2 * DELAY_STEP) == std::future_status::timeout) {
+				if (prompt && pass_task_ptr->active() && pass_task_ptr->wait(2 * DELAY_STEP) == std::future_status::timeout) {
 					end_prompt_with_enter();
 				}
 				[[fallthrough]];

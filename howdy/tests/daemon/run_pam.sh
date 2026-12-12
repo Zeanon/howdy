@@ -954,6 +954,18 @@ with_options timeout-notice=false face-auth:max-tries=2
 expect "a stamp denies: said so, and not a timeout" \
 	"$(result_of) $(has "Face authentication denied, please try again") $(has "Face authentication denied") $(has "timeout reached")" "11 yes yes no"
 cp "$T/config.ini.saved" "$T/etc/config.ini"
+# With use_first_pass only the password of a module before is tried, nobody is asked
+for before in "$PAM_DIR/fake_pam_unix.so set_authtok" ""; do
+	: > "$CONFDIR/howdy-test"
+	[ -z "$before" ] || echo "auth optional $before" >> "$CONFDIR/howdy-test"
+	printf 'auth optional %s\n' "$PAM_DIR/pam_howdy.so face-auth=false fingerprint=false password password:max-tries=3 password:use_first_pass workaround=off" \
+		"$PAM_DIR/fake_pam_unix.so show_authtok" >> "$CONFDIR/howdy-test"
+	run_pam
+	what="$([ -n "$before" ] && echo "a password is there" || echo "no password is there")"
+	expect "use_first_pass, $what: nobody is asked" "$(grep -c '^MSG .*Password:' <<< "$OUT" || true)" 0
+	expect "use_first_pass, $what: no failure of a prompt is told" "$(has "Password authentication failed, please")$(grep -c '^MSG .*Password authentication failed' <<< "$OUT" || true)" no0
+	expect "use_first_pass, $what: it stays as it was" "$(grep -o 'AUTHTOK [a-z]*' <<< "$OUT" || true)" "AUTHTOK $([ -n "$before" ] && echo set || echo unset)"
+done
 # The options after "password:" go to pam_unix, with the ones the module adds
 cp "$T/impostor.dat" "$MODEL"
 chmod 600 "$MODEL"
