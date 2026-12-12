@@ -15,7 +15,13 @@ _howdy() {
 	case "${prev}" in
 		# After the main command, show the commands
 		"howdy")
-			opts="add clear config disable gui list remove rename set snapshot test version"
+			opts="add clear config disable gui keyring list remove rename set snapshot test version"
+			COMPREPLY=( $(compgen -W "${opts}" -- ${cur}) )
+			return 0
+			;;
+		# What to do with the password of the wallet or keyring
+		"keyring")
+			opts="set status remove"
 			COMPREPLY=( $(compgen -W "${opts}" -- ${cur}) )
 			return 0
 			;;

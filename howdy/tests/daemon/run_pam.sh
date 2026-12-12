@@ -46,7 +46,7 @@ if [ -z "${HOWDY_IN_NAMESPACE:-}" ]; then
 	read -r -a PAM_CFLAGS <<< "$(pkg-config --cflags INIReader libsystemd libevdev | system_includes)"
 	read -r -a PAM_LIBS <<< "$(pkg-config --libs INIReader libsystemd libevdev)"
 	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -fPIC -shared -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" \
-		"$PAM_SRC_DIR"/{main,face_authenticator,fingerprint_authenticator,enter_device}.cc -o "$PAM_DIR/pam_howdy.so" "${PAM_LIBS[@]}" -lpam -lpthread
+		"$PAM_SRC_DIR"/{main,face_authenticator,fingerprint_authenticator,enter_device,keyring}.cc "$SRC_DIR/common/credentials.cc" -o "$PAM_DIR/pam_howdy.so" "${PAM_LIBS[@]}" -lpam -lpthread
 	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" "$TEST_DIR/pam_test.cc" -o "$PAM_DIR/pam_test" -lpam -lpthread
 	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' \
 		"$TEST_DIR/face_cancel_test.cc" "$PAM_SRC_DIR/face_authenticator.cc" -o "$PAM_DIR/face_cancel_test" "${PAM_LIBS[@]}" -lpthread
@@ -1146,6 +1146,77 @@ for _ in $(seq "$runs"); do
 done
 expect "the password prompt is there in every run, before any blank line" "$prompt_first" "$runs"
 expect "there are no blank lines, nothing follows them" "$(has "MSG 4")" no
+
+echo "--- the password of the wallet"
+# The management daemon seals it with the stand-in for systemd, the module (root of the namespace) unseals it
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$CONFIG_TEMPLATE" "$T/etc/config.ini" password.enable=false core.keyring_services=howdy-keyring \
+	"video.device_path=$T/still.mp4" video.recording_plugin=ffmpeg video.device_format=mov face_authentication.timeout=3 \
+	face_authentication.micromotion_detection=false face_authentication.texture_detection=false face_authentication.similarity_detection=false
+chmod 644 "$T/etc/config.ini"
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+chmod 700 "$T/models"
+link_management "$T/management"
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_credentials.py" "$T/credentials.sock" "$T/credentials.log"
+echo allow > "$T/polkit.mode"
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_polkit.py" "$T/polkit.mode" "$T/polkit.log"
+wait_for_name org.freedesktop.PolicyKit1
+start_background "$T/management"
+MANAGEMENT_PID=$BACKGROUND_PID
+wait_for_name org.boltgolt.howdy.management
+manage() {
+	busctl --address="$ADDR" call org.boltgolt.howdy.management /org/boltgolt/howdy/Management org.boltgolt.howdy.Management "$@" 2>&1
+}
+printf 'auth required %s\nauth required %s print_authtok\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/fake_pam_unix.so" > "$CONFDIR/howdy-keyring"
+cp "$CONFDIR/howdy-keyring" "$CONFDIR/howdy-other"
+run_service() { OUT=$(LD_PRELOAD="$PRELOAD" "$PAM_DIR/pam_test" "$CONFDIR" "$1" "$USER_NAME" 2>&1) || true; }
+run_service howdy-keyring
+expect "without a stored password: authenticated" "$(result_of)" 0
+expect "and none is made up" "$(has "TOKEN <(null)>")" yes
+expect "the password is stored" "$(manage SetSecret ss "$USER_NAME" "correct horse")" "b true"
+expect "and known to be there" "$(manage HasSecret s "$USER_NAME")" "b true"
+expect "sealed to the TPM" "$(head -1 "$T/credentials.log")" "io.systemd.Credentials.Encrypt howdy-keyring-$USER_NAME tpm2"
+expect_missing "not on the disk in the clear" "$(cat "$T/models/$USER_NAME.keyring")" "correct horse"
+run_service howdy-keyring
+expect "with a stored password: authenticated" "$(result_of)" 0
+expect "the next modules get it" "$(has "TOKEN <correct horse>")" yes
+run_service howdy-other
+expect "a service that is not listed: authenticated" "$(result_of)" 0
+expect "and gets no password" "$(has "TOKEN <(null)>")" yes
+cp "$CONFDIR/howdy-keyring" "$CONFDIR/howdy-password"
+printf 'auth required %s password password:accept face-auth=false\nauth required %s print_authtok\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/fake_pam_unix.so" > "$CONFDIR/howdy-password"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/etc/config.ini" "$T/etc/config.ini" core.keyring_services=howdy-keyring,howdy-password
+chmod 644 "$T/etc/config.ini"
+run_service howdy-password
+expect "the password: authenticated" "$(result_of)" 0
+expect "the next modules get the stored one" "$(has "TOKEN <correct horse>")" yes
+printf 'auth required %s fingerprint face-auth=false\nauth required %s print_authtok\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/fake_pam_unix.so" > "$CONFDIR/howdy-finger"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/etc/config.ini" "$T/etc/config.ini" core.keyring_services=howdy-keyring,howdy-password,howdy-finger
+chmod 644 "$T/etc/config.ini"
+echo match > "$FPRINTD_MODE_FILE"
+run_service howdy-finger
+expect "the fingerprint: authenticated" "$(result_of)" 0
+expect "the next modules get the stored password" "$(has "TOKEN <correct horse>")" yes
+cp "$T/impostor.dat" "$MODEL"
+chmod 600 "$MODEL"
+run_service howdy-keyring
+expect "a face that does not match" "$(result_of)" 11
+expect_missing "gets no password" "$OUT" "correct horse"
+cp "$T/genuine.dat" "$MODEL"
+chmod 600 "$MODEL"
+# Sealed for another name: as the file of another user
+printf '["howdy-keyring-somebody", "not yours"]' | base64 -w0 > "$T/models/$USER_NAME.keyring"
+run_service howdy-keyring
+expect "a password of another user: authenticated all the same" "$(result_of)" 0
+expect "and it is not handed on, nothing is there" "$(has "TOKEN <(null)>")" yes
+# It ends when nobody has called it for a while, as the authentications since then may take, and this bus does
+# not start it again
+kill "$MANAGEMENT_PID" 2> /dev/null || true
+wait "$MANAGEMENT_PID" 2> /dev/null || true
+start_background "$T/management"
+wait_for_name org.boltgolt.howdy.management
+expect "the password is removed" "$(manage RemoveSecret s "$USER_NAME")" "b true"
+expect "and gone" "$(manage HasSecret s "$USER_NAME")" "b false"
 
 if [ "$HOWDY_PAM_SANITIZE" = 1 ]; then
 	echo "--- the sanitizers"

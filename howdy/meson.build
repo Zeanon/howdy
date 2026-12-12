@@ -109,6 +109,8 @@ dbus_conf_data = configuration_data({
 
 
 # <pam module>
+# Where systemd seals and unseals credentials (systemd-creds.socket)
+paths_dict += {'credentials_socket': '/run/systemd/io.systemd.Credentials'}
 pam_module_conf_data = configuration_data(paths_dict)
 pam_module_conf_data.set('config_file_path', config_path)
 
@@ -164,6 +166,8 @@ shared_library(
 	'pam_howdy',
 	'src/pam/main.cc',
 	'src/pam/face_authenticator.cc',
+	'src/pam/keyring.cc',
+	'src/cpp/common/credentials.cc',
 	'src/pam/fingerprint_authenticator.cc',
 	'src/pam/enter_device.cc',
 	include_directories: include_directories('src/cpp/common'),
@@ -173,6 +177,7 @@ shared_library(
 		threads,
 		libevdev,
 		systemd_dep,
+		dependency('nlohmann_json', include_type: 'system'),
 	],
 	link_depends: [
 		paths_h,
@@ -265,6 +270,8 @@ if build_auth_daemon or build_management_daemon or build_cli
 			'src/cpp/common/caller.cc',
 			'src/cpp/common/trusted_file.cc',
 			'src/cpp/common/model_crypto.cc',
+			'src/cpp/common/keyring_secret.cc',
+			'src/cpp/common/credentials.cc',
 			'src/cpp/common/polkit.cc',
 			'src/cpp/common/management_client.cc',
 		],
@@ -471,6 +478,7 @@ if build_cli
 		'src/cpp/cli/cmd_add.cc',
 		'src/cpp/cli/cmd_config.cc',
 		'src/cpp/cli/cmd_gui.cc',
+		'src/cpp/cli/cmd_keyring.cc',
 		'src/cpp/cli/cmd_models.cc',
 		'src/cpp/cli/cmd_snapshot.cc',
 		'src/cpp/cli/cmd_test.cc',

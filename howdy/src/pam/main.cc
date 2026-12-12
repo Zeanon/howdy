@@ -1,6 +1,7 @@
 #include "main.hh"
 
 #include "enter_device.hh"
+#include "keyring.hh"
 #include "layered_ini.hh"
 #include "log.hh"
 #include "optional_task.hh"
@@ -207,6 +208,15 @@ class Terminal {
 	termios flags_{};
 };
 
+// The name of the service of PAM, the file in /etc/pam.d
+static std::string service_name(pam_handle_t* pamh) {
+	const void* service = nullptr;
+	if (pam_get_item(pamh, PAM_SERVICE, &service) != PAM_SUCCESS || service == nullptr) {
+		return "";
+	}
+	return static_cast<const char*>(service);
+}
+
 /**
  * One authentication: everything the module knows while it runs. A program may authenticate more than once with
  * the same handle (the next try after a wrong one), and more than one thread of it may authenticate at the same
@@ -214,6 +224,15 @@ class Terminal {
  */
 class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the members are in the order they belong together
   public:
+	Authentication() = default;
+	~Authentication() {
+		wipe_orig_authtok();
+	}
+	Authentication(const Authentication&) = delete;
+	Authentication& operator=(const Authentication&) = delete;
+	Authentication(Authentication&&) = delete;
+	Authentication& operator=(Authentication&&) = delete;
+
 	/**
 	 * The main function, runs the identification and authentication
 	 * @param	pamh			The handle to interface directly with PAM
@@ -438,6 +457,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		}
 
 		pam_handle = pamh;
+		// The keyring password only goes to a login that is meant to unlock a wallet, and that runs as root
+		keyring = ask_auth_tok && geteuid() == 0 && split_string(config.get("core", "keyring_services"), ',').contains(service_name(pamh));
 		// Get the username from PAM, needed to match correct face model
 		pam_res = pam_get_user(pam_handle, const_cast<const char**>(&username), nullptr);
 		if (pam_res != PAM_SUCCESS) {
@@ -647,7 +668,9 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				return PAM_AUTHINFO_UNAVAIL;
 			}
 
-			orig_authtok = pam_handle->authtok;
+			// A copy: the one in PAM is freed when the password is dropped, see restore_authtok()
+			orig_authtok = copy_of_authtok();
+			had_authtok = orig_authtok != nullptr;
 			authtok_saved = true;
 
 			int rc = 0;
@@ -672,16 +695,11 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 						retries, tries_limit(max_password_tries).c_str());
 
 					// The wrong password is not for the next try, and not for a module that comes after this one.
-					// pam_set_item() overwrites and frees it, a pointer that is only put back would leave it in
-					// memory. (The one of the last try stays, see drop_wrong_password().)
-					// Without one pam_unix asks for it. One that was there before is only set aside for that,
-					// see restore_authtok()
+					// pam_set_item() overwrites and frees it. (The one of the last try stays, see
+					// drop_wrong_password().) Without one pam_unix asks for it. One that was there before is
+					// kept as a copy for that, see restore_authtok()
 					if (retries < max_password_tries) {
-						if (orig_authtok != nullptr && pam_handle->authtok == orig_authtok) {
-							pam_handle->authtok = nullptr;
-						} else {
-							pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
-						}
+						pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
 					}
 				}
 				auto delay = password_nodelay ? std::chrono::seconds(0) : password_delay;
@@ -709,13 +727,9 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				}
 			}
 
-			// A password that was typed is the right one: it stays, and the one that was there before is wiped
-			if (success && orig_authtok != nullptr && pam_handle->authtok != orig_authtok) {
-				char* typed = pam_handle->authtok;
-				pam_handle->authtok = orig_authtok;
-				pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
-				pam_handle->authtok = typed;
-				orig_authtok = nullptr;
+			// The password that is there is the right one, it stays: the copy of the one from before is wiped
+			if (success) {
+				wipe_orig_authtok();
 			}
 
 			{
@@ -880,41 +894,8 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				howdy_task.stop(false);
 				fingerprint_task.stop(false);
 
-				pam_res = fingerprint_task.get();
-				if (pam_res == PAM_SUCCESS) {
-					// quiet is for the user, the log says how the authentication went in any case
-					howdy_log(LOG_INFO, "Authenticated with fingerprint");
-					if (!no_confirmation) {
-						if (blank_lines) {
-							conv_function(PAM_TEXT_INFO, "");
-						}
-						conv_function(PAM_TEXT_INFO, translate_with_name("Fingerprint authenticated as {}", username).c_str());
-					}
-				}
-				return pam_res;
-			}
-
-			/*
-			 * ---------------------------------------------------------------
-			 * Password authenticated first
-			 * ---------------------------------------------------------------
-			 */
-			case ConfirmationType::Password: {
-				/**
-				 * terminate all sub tasks
-				 */
-				pass_task.stop(false);
-				howdy_task.stop(false);
-				fingerprint_task.stop(false);
-
-				pam_res = pass_task.get();
-				if (pam_res == PAM_SUCCESS) {
-					howdy_log(LOG_INFO, "Authenticated with password");
-					if (!no_confirmation) {
-						conv_function(PAM_TEXT_INFO, translate_with_name("Password authenticated as {}", username).c_str());
-					}
-				}
-				return pam_res;
+				return authenticated(
+					fingerprint_task.get(), "Authenticated with fingerprint", translate_with_name("Fingerprint authenticated as {}", username), blank_lines);
 			}
 
 			/*
@@ -933,7 +914,24 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 				howdy_task.stop(false);
 				fingerprint_task.stop(false);
 
-				return howdy_status(howdy_task.get());
+				return authenticated(
+					howdy_task.get(), "Authenticated with face authentication", translate_with_name("Face authenticated as {}", username), blank_lines);
+			}
+
+			/*
+			 * ---------------------------------------------------------------
+			 * Password authenticated first
+			 * ---------------------------------------------------------------
+			 */
+			case ConfirmationType::Password: {
+				/**
+				 * terminate all sub tasks
+				 */
+				pass_task.stop(false);
+				howdy_task.stop(false);
+				fingerprint_task.stop(false);
+
+				return authenticated(pass_task.get(), "Authenticated with password", translate_with_name("Password authenticated as {}", username), false);
 			}
 
 			/*
@@ -1057,8 +1055,12 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	char* username = nullptr;
 
 	char* orig_authtok = nullptr;
-	// The password task has started to ask, orig_authtok is the password that was there before
+	// The password task has started to ask, orig_authtok is a copy of the password that was there before
 	bool authtok_saved = false;
+	// There was a password before, also after the copy was wiped
+	bool had_authtok = false;
+	// Whether a stored wallet password is handed on after a success, see hand_on_keyring_secret()
+	bool keyring = false;
 	pam_handle_t* pam_handle = nullptr;
 	// Written with the mutex, also read without it
 	std::atomic<ConfirmationType> confirmation_type{ConfirmationType::Unset};
@@ -1103,21 +1105,28 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	bool timeouted = false;
 
 	/**
-	 * Tell the user that the face has authenticated
-	 * @param	status	What the face authentication returned
-	 * @return			The status, unchanged
+	 * What follows a method that has authenticated: the log, the password of the wallet and the message for the user
+	 * @param	status		What the method returned
+	 * @param	log_text	For the log, which says how the authentication went even with quiet
+	 * @param	message		Tells the user who has authenticated, unless there is no_confirmation
+	 * @param	blank_line	Whether an empty line comes before the message
+	 * @return				The status, unchanged
 	 */
-	int howdy_status(int status) {
+	int authenticated(int status, const char* log_text, const std::string& message, bool blank_line) {
 		if (status != PAM_SUCCESS) {
 			return status;
 		}
 
-		howdy_log(LOG_INFO, "Authenticated with face authentication");
+		howdy_log(LOG_INFO, "%s", log_text);
+		// Also with a password of Howdy: the one of the wallet may be another one than the one that was typed
+		if (keyring) {
+			hand_on_keyring_secret(pam_handle, username);
+		}
 		if (!no_confirmation) {
-			if (blank_lines) {
+			if (blank_line) {
 				conv_function(PAM_TEXT_INFO, "");
 			}
-			conv_function(PAM_TEXT_INFO, translate_with_name("Face authenticated as {}", username).c_str());
+			conv_function(PAM_TEXT_INFO, message.c_str());
 		}
 
 		return PAM_SUCCESS;
@@ -1375,7 +1384,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 * Enter that ends the prompt) is not for the modules after this one. Only after the password task has ended.
 	 */
 	void drop_wrong_password() {
-		if (authtok_saved && orig_authtok == nullptr && !password_success) {
+		if (authtok_saved && !had_authtok && !password_success) {
 			pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
 		}
 	}
@@ -1385,11 +1394,35 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 * Only after the password task has ended.
 	 */
 	void restore_authtok() {
-		if (orig_authtok == nullptr || pam_handle->authtok == orig_authtok) {
+		if (orig_authtok == nullptr) {
 			return;
 		}
-		pam_set_item(pam_handle, PAM_AUTHTOK, nullptr);
-		pam_handle->authtok = orig_authtok;
+		// Overwrites and frees what is there now, a password that was typed
+		const char* current = nullptr;
+		if (pam_get_item(pam_handle, PAM_AUTHTOK, reinterpret_cast<const void**>(&current)) != PAM_SUCCESS || current == nullptr ||
+			strcmp(current, orig_authtok) != 0) {
+			pam_set_item(pam_handle, PAM_AUTHTOK, orig_authtok);
+		}
+		wipe_orig_authtok();
+	}
+
+	/**
+	 * A copy of the password that PAM has now, nullptr if there is none
+	 */
+	[[nodiscard]] char* copy_of_authtok() const {
+		const char* current = nullptr;
+		if (pam_get_item(pam_handle, PAM_AUTHTOK, reinterpret_cast<const void**>(&current)) != PAM_SUCCESS || current == nullptr) {
+			return nullptr;
+		}
+		return strdup(current);
+	}
+
+	void wipe_orig_authtok() {
+		if (orig_authtok != nullptr) {
+			explicit_bzero(orig_authtok, strlen(orig_authtok));
+			free(orig_authtok); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+			orig_authtok = nullptr;
+		}
 	}
 
 	// Presses Enter until the password task has ended, up to max_enter_tries times, and tells the user if that

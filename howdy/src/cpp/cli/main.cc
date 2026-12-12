@@ -22,8 +22,8 @@ using howdy::S;
 using howdy::cli::CliError;
 using howdy::cli::Options;
 
-constexpr std::array<std::string_view, 12> COMMANDS{
-	"add", "clear", "config", "disable", "gui", "list", "remove", "rename", "set", "snapshot", "test", "version",
+constexpr std::array<std::string_view, 13> COMMANDS{
+	"add", "clear", "config", "disable", "gui", "keyring", "list", "remove", "rename", "set", "snapshot", "test", "version",
 };
 
 const char* const USAGE = "usage: howdy [-U USER] [--plain] [-h] [-y] command [arguments...]";
@@ -33,10 +33,10 @@ void print_help() {
 			  << S("Command line interface for Howdy face authentication.") << "\n\n"
 			  << "positional arguments:\n"
 			  << "  command               "
-			  << S("The command option to execute, can be one of the following: add, clear, config, disable, gui, list, "
+			  << S("The command option to execute, can be one of the following: add, clear, config, disable, gui, keyring, list, "
 				   "remove, rename, snapshot, set, test or version.")
 			  << "\n"
-			  << "  arguments             " << S("Optional arguments for the add, config, disable, remove, rename and set commands.") << "\n\n"
+			  << "  arguments             " << S("Optional arguments for the add, config, disable, keyring, remove, rename and set commands.") << "\n\n"
 			  << "options:\n"
 			  << "  -U USER, --user USER  " << S("Set the user account to use.") << "\n"
 			  << "  -y                    " << S("Skip all questions.") << "\n"
@@ -188,6 +188,9 @@ int dispatch(const Options& options, const std::vector<std::string>& original_ar
 	}
 	if (options.command == "gui") {
 		return run_gui(options);
+	}
+	if (options.command == "keyring") {
+		return run_keyring(options);
 	}
 	if (options.command == "list") {
 		return run_list(options);

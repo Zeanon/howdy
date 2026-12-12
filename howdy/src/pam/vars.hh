@@ -5,3 +5,7 @@ const auto PAM_UNIX_PATH = "@pam_unix_path@";
 const auto HOWDY_BUS = "@authentication_bus@";
 const auto AUTHENTICATION_PATH = "@authentication_path@";
 const auto AUTHENTICATION_INTERFACE = "@authentication_interface@";
+
+// Where systemd unseals the stored password of the wallet or keyring
+const auto CREDENTIALS_SOCKET = "@credentials_socket@";
+const auto USER_MODELS_DIR = "@user_models_dir@";

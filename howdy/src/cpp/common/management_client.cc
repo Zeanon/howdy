@@ -236,4 +236,25 @@ std::optional<FaceMatch> compare_face(
 	return FaceMatch{value, label};
 }
 
+void set_keyring_secret(sd_bus* bus, const std::string& user, const char* secret) {
+	call(bus, "SetSecret", [&](sd_bus_message* message) {
+		// The buffers of the message are wiped when it is freed
+		const int r = sd_bus_message_sensitive(message);
+		return r < 0 ? r : sd_bus_message_append(message, "ss", user.c_str(), secret);
+	});
+}
+
+bool has_keyring_secret_stored(sd_bus* bus, const std::string& user) {
+	const MessagePtr reply = call(bus, "HasSecret", {&user});
+	int stored = 0;
+	if (sd_bus_message_read(reply.get(), "b", &stored) < 0) {
+		throw std::runtime_error("Invalid reply of the management daemon");
+	}
+	return stored != 0;
+}
+
+void remove_stored_keyring_secret(sd_bus* bus, const std::string& user) {
+	call(bus, "RemoveSecret", {&user});
+}
+
 } // namespace howdy

@@ -295,6 +295,28 @@ meson setup build -Dmodels_key_file=   # only without a TPM, or to keep the mode
 - **Python daemons** (`-Dauth_daemon=python`, `-Dmanagement_daemon=python`) need the Python package `cryptography` in the venv (`sudo /usr/local/lib/x86_64-linux-gnu/Howdy/.venv/bin/python3 -m pip install cryptography`; if the `pip` script of the venv does not run, its first line points to an old place of the venv, `python3 -m pip` does not need it).
 - **`howdy test`** needs no access to the models: it sends each face it finds to the management daemon, which compares it with the models of the user and answers with the best value and the label. The models are not given out. The daemon only answers **root**, so run it with `sudo howdy test` (as the user that started sudo, `-U` selects another one). The answers say how far a face is from the models, for any face a program sends, and a program that may ask often enough could work out the face model from them, so a program of your user must not be able to ask: the D-Bus policy lets only root call `Compare`, and the daemon checks it again. Root needs no polkit for it, it can read the models anyway. The key stays in the daemon. The window of `howdy test` always uses X (XWayland on a Wayland session, `QT_QPA_PLATFORM=xcb`), like the other windows of Howdy (`GDK_BACKEND`), because the native Wayland window of OpenCV is slow and the video stutters. The daemon is started by D-Bus on the first call and stays for 30 seconds after the last frame.
 
+### Unlocking the wallet or keyring
+
+A face or a fingerprint gives no password, so KWallet and GNOME Keyring would ask for theirs after such a login. Howdy can store it and hand it to them:
+
+```bash
+sudo howdy keyring set      # asks for the password of the wallet or keyring, and before it replaces one (-y does not)
+sudo howdy keyring status
+sudo howdy keyring remove
+```
+
+It needs:
+
+- A TPM 2.0 and a systemd with the credential service (`systemd-creds.socket`): systemd seals the password to the TPM (`systemd-creds`, without PCRs) and unseals it for root. Neither the daemons nor the module open the TPM themselves, and the encryption of the face models is not needed.
+- The C++ daemons and command line program.
+- A service of PAM that is listed in `keyring_services` in `[core]` and runs as root, as a login screen does. Lock screens of a session are not served.
+- The Howdy line of that file has to jump past `pam_unix` after a success (`success=2` as in the sample for GDM, not `optional`). Else `pam_unix` checks the stored password, or asks for one if there is none.
+- `pam_kwallet5` or `pam_gnome_keyring` in that file of `/etc/pam.d`, in the `auth` part (and with `auto_start` in the session part) **after** Howdy, where a success of Howdy still reaches them. After `sufficient pam_howdy.so` they are skipped.
+
+After a login of Howdy by face, fingerprint or password the stored password is put into `PAM_AUTHTOK`, also in place of the one that was typed. If another module after Howdy needs the login password and the wallet has another one, do not list that service. A password that is checked by another module than Howdy reaches the wallet as it was typed. Without a stored password (or if it can not be unsealed) a face or a finger leaves none, and the wallet stays closed. When you change the password of the wallet, store it again.
+
+**What it means for the safety of the password.** No daemon gives it out, but root can unseal it, and on a disk that is not encrypted so can whoever has the computer and boots it from a USB stick. A copy of the disk alone is of no use, and there is no recovery key: after a change of the TPM that breaks the seal, store the password again. Whoever gets past the face recognition gets the open wallet. Encrypt the disk (LUKS) and use a password for the wallet that you use nowhere else.
+
 ### Models
 
 The models are not part of the repository and have to be downloaded once. The installer scripts are placed next to the models directories during installation.
@@ -494,6 +516,7 @@ Use `howdy --help` or `man howdy` for the full list.
 | `gui` | Open the configuration window (also started as `howdy-gtk`). `--force-onboarding` starts the setup wizard. |
 | `list` | List all saved face models for a user |
 | `remove` | Remove a specific model for a user. The models behind it move up, so the IDs stay without gaps |
+| `keyring` | Store the password of the wallet or keyring: `howdy keyring set`, `status` or `remove`, see [Unlocking the wallet or keyring](#unlocking-the-wallet-or-keyring) |
 | `rename` | Give a model another name: `howdy rename ID NAME`. Names have at most 24 characters, also with `add`; a longer one is refused and a new one asked for (with `-y` or without a terminal the command ends) |
 | `set` | Change a config option. An option that several sections have is named `section.option`, as `howdy set fingerprint.max_tries 3` |
 | `snapshot` | Take a snapshot of your camera input. Needs root: `sudo howdy snapshot` |
@@ -507,7 +530,7 @@ Use `howdy --help` or `man howdy` for the full list.
 - **All frames are too dark:** increase `dark_threshold`, and check that the IR emitter actually lights up.
 - **No camera / permission denied:** check `device_path` and that the camera is allowed in the service override (step 3).
 - **The scan works on the command line but not at the login screen:** the daemon needs to be running (`systemctl status howdy-authentication.service`), and `ProtectHome` / `DeviceAllow` settings of your display manager's PAM service can matter.
-- **The GNOME keyring stays locked after a face login.** Howdy can't provide the password that unlocks it. See this [workaround](https://gist.github.com/kizzard/166470fefe8fa64d2aa65e0235115318) and [issue #976](https://github.com/boltgolt/howdy/issues/976#issuecomment-2629274798), which may or may not work for you.
+- **The wallet or keyring stays locked after a face login.** A face has no password that could unlock it. Store the password once with `howdy keyring set`, see [Unlocking the wallet or keyring](#unlocking-the-wallet-or-keyring) for what else is needed.
 - More tips in the [wiki on common issues](https://github.com/boltgolt/howdy/wiki/Common-issues). If you encounter an error that hasn't been reported yet, don't be afraid to [open an issue](https://github.com/boltgolt/howdy/issues).
 
 ## Uninstallation

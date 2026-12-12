@@ -341,6 +341,115 @@ run "$HOWDY" list
 expect "polkit denies" "$output" "Authorization failed: Polkit authorization denied"
 echo allow > "$T/polkit.mode"
 
+echo "--- cli, keyring"
+run "$HOWDY" keyring
+expect_contains "keyring needs an action" "$output" "howdy keyring set, remove or status"
+run "$HOWDY" keyring status
+expect_contains "no keyring password stored" "$output" "No keyring password is stored for"
+run "$HOWDY" keyring set <<< "correct horse"
+expect_contains "without the service of systemd nothing is stored" "$output" "The credential service of systemd can not be reached"
+run "$HOWDY" keyring remove
+expect_contains "nothing to remove" "$output" "No keyring password is stored for"
+expect_missing "without a question" "$output" "Do you want to continue"
+expect_missing "and nothing is called deleted" "$output" "is deleted"
+run "$HOWDY" keyring set <<< ""
+expect_contains "an empty password is not stored" "$output" "No password given"
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_credentials.py" "$T/credentials.sock" "$T/credentials.log"
+for _ in $(seq 50); do [ -S "$T/credentials.sock" ] && break; sleep 0.1; done
+run "$HOWDY" keyring set <<< "$(printf 'x%.0s' $(seq 513))"
+expect_contains "a password that is too long is not cut off" "$output" "The password is too long, the limit in bytes is 512"
+expect "and nothing is stored" "$([ -e "$T/models/$USER_NAME.keyring" ] && echo yes || echo no)" no
+run "$HOWDY" keyring set <<< $'ab\n'"not a part of it"
+expect_contains "the first line is stored" "$output" "The password is stored"
+expect "and only that one" "$(base64 -d "$T/models/$USER_NAME.keyring")" "[\"howdy-keyring-$USER_NAME\", \"ab\"]"
+run "$HOWDY" keyring set <<< "another one"
+expect_contains "a stored password: set asks first" "$output" "This will replace the stored keyring password of"
+expect_contains "and no is the default" "$output" "Interpreting as a \"NO\", aborting"
+run "$HOWDY" keyring set <<< $'\nanother one'
+expect_contains "an empty answer is no" "$output" "Interpreting as a \"NO\", aborting"
+expect "the old one is kept" "$(base64 -d "$T/models/$USER_NAME.keyring")" "[\"howdy-keyring-$USER_NAME\", \"ab\"]"
+run "$HOWDY" keyring set <<< $'y\nanother one'
+expect "with yes it is replaced, the line behind it is the password" "$(base64 -d "$T/models/$USER_NAME.keyring")" "[\"howdy-keyring-$USER_NAME\", \"another one\"]"
+run "$HOWDY" -y keyring set <<< "$(printf 'x%.0s' $(seq 512))"
+expect_contains "the longest password is stored" "$output" "The password is stored"
+expect_missing "with -y it does not ask" "$output" "This will replace"
+run "$HOWDY" -y keyring set < <(printf 'correct horse')
+expect "also without an end of the line" "$(base64 -d "$T/models/$USER_NAME.keyring")" "[\"howdy-keyring-$USER_NAME\", \"correct horse\"]"
+run "$HOWDY" keyring remove <<< ""
+expect_contains "remove asks, no is the default" "$output" "Interpreting as a \"NO\", aborting"
+run "$HOWDY" keyring remove <<< "n"
+expect_contains "remove: n is no" "$output" "Interpreting as a \"NO\", aborting"
+expect "and it is still there" "$([ -e "$T/models/$USER_NAME.keyring" ] && echo yes || echo no)" yes
+run "$HOWDY" -y keyring remove
+expect_missing "remove with -y does not ask" "$output" "Do you want to continue"
+expect_contains "and says that it is deleted" "$output" "The stored keyring password is deleted"
+expect "which it is" "$([ -e "$T/models/$USER_NAME.keyring" ] && echo yes || echo no)" no
+run "$HOWDY" keyring set < <(printf 'ab\0cd\n')
+expect_contains "a null byte is refused" "$output" "The password must not contain a null byte"
+# A pipe that does not wait, with only a part of the line in it
+run "$HOWDY_PYTHON" -I -c 'import os, subprocess, sys
+read, write = os.pipe()
+os.set_blocking(read, False)
+os.write(write, b"half")
+sys.exit(subprocess.call(sys.argv[1:], stdin=read))' "$HOWDY" keyring set
+expect_contains "a failed read is not the end of the password" "$output" "Could not read the password"
+expect "and nothing of either is stored" "$([ -e "$T/models/$USER_NAME.keyring" ] && echo yes || echo no)" no
+
+# At a terminal: tty.py types each answer once its prompt or question is there, and prints what the terminal showed
+cat > "$T/tty.py" <<'PYTHON'
+import os, pty, re, select, signal, sys
+
+command, answers = sys.argv[1], sys.argv[2:]
+pid, terminal = pty.fork()
+if pid == 0:
+	# What the terminal does with the input afterwards is said behind the command
+	os.execvp("sh", ["sh", "-c", command + "; echo \"ECHO:$(stty -a | tr ' ' '\\n' | grep -x -e echo -e -echo)\""])
+shown, seen = b"", 0
+while True:
+	if not select.select([terminal], [], [], 30)[0]:
+		print("TIMEOUT")
+		# Else the wait below would go on for ever
+		os.kill(pid, signal.SIGKILL)
+		break
+	try:
+		data = os.read(terminal, 4096)
+	except OSError:
+		break
+	if not data:
+		break
+	shown += data
+	# (not before: what is typed ahead is thrown away when the echo is turned off)
+	if answers and re.compile(rb"assword: |\[y/N\]: ").search(shown, seen):
+		seen = len(shown)
+		os.write(terminal, answers.pop(0).encode() + b"\n")
+os.waitpid(pid, 0)
+sys.stdout.write(shown.decode(errors="replace").replace("\r", ""))
+PYTHON
+tty_run() { run "$HOWDY_PYTHON" -I "$T/tty.py" "$HOWDY keyring set" "$@"; }
+tty_run "typed secret" "typed secret"
+expect_contains "at a terminal: stored" "$output" "The password is stored"
+expect_missing "the password is not shown" "$output" "typed secret"
+expect_contains "the echo is back" "$output" "ECHO:echo"
+expect "what was typed is stored" "$(base64 -d "$T/models/$USER_NAME.keyring")" "[\"howdy-keyring-$USER_NAME\", \"typed secret\"]"
+tty_run "n"
+expect_contains "a stored password at a terminal: asked first" "$output" "This will replace the stored keyring password of"
+expect_missing "and no asks for no password" "$output" "Password: "
+run "$HOWDY_PYTHON" -I "$T/tty.py" "$HOWDY keyring set > /dev/null" "n"
+expect_contains "with the output in a file the question is still seen" "$output" "This will replace the stored keyring password of"
+expect_missing "and answered" "$output" "TIMEOUT"
+# Both lines at once, as the autotype of a password manager does it
+tty_run "y" "$(printf 'at once\nat once')"
+expect_contains "both passwords in one go: stored" "$output" "The password is stored"
+expect_missing "and neither is shown" "$output" "at once"
+tty_run "y" "one" "another"
+expect_contains "two that differ are not stored" "$output" "The passwords are not the same"
+tty_run "y" "$(printf 'x%.0s' $(seq 600))"
+expect_contains "too long at a terminal" "$output" "The password is too long"
+expect_contains "and the echo is back all the same" "$output" "ECHO:echo"
+run "$HOWDY" -y keyring remove
+kill "$BACKGROUND_PID"
+rm -f "$T/credentials.sock"
+
 echo "--- cli, config"
 cp "$CONFIG_TEMPLATE" "$T/etc/config.ini"
 chmod 640 "$T/etc/config.ini"

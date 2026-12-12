@@ -17,6 +17,12 @@ namespace howdy {
 //   Remove(id)            Remove(user, id)   -> b
 //   Clear()               Clear(user)        -> b
 //   Compare(metric, face) Compare(user, metric, face) -> (b found, d value, s label)
+//   SetSecret(password)   SetSecret(user, password) -> b
+//   HasSecret()           HasSecret(user)         -> b
+//   RemoveSecret()        RemoveSecret(user)      -> b
+//
+// The secret is the password of the wallet or keyring of the user (see keyring_secret.hh). It only goes in:
+// systemd seals it to the TPM, no daemon gives it out, the PAM module unseals it after a login.
 //
 // Without a user the models of the caller are used. Every call is checked
 // against polkit on behalf of the caller, except Compare: it is only for root (howdy test runs with

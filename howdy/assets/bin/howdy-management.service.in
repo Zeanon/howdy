@@ -65,6 +65,8 @@ RemoveIPC=yes
 
 MemoryDenyWriteExecute=yes
 LimitCORE=0
+# The password of the wallet passes through the memory of the daemon, it is not written to swap
+MemorySwapMax=0
 
 [Install]
 WantedBy=multi-user.target

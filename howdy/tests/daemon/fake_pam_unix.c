@@ -3,7 +3,7 @@
 // With the argument "refuse" (password:refuse) it says that the password is wrong, whatever pam_unix.so says: in
 // the namespace of the test that one can not look the password up and says that it can not tell
 // With the argument "show_authtok" it is a module of the stack of its own instead: it says whether a password
-// is there for it. With "set_authtok" it is one that leaves a wrong password for the modules after it.
+// is there for it, with "print_authtok" which one. With "set_authtok" it is one that leaves a wrong password for the modules after it.
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,9 +19,22 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t* pamh, int flags, int argc, cons
 		pam_info(pamh, "AUTHTOK %s", authtok != NULL ? "set" : "unset");
 		return PAM_SUCCESS;
 	}
+	if (argc == 1 && strcmp(argv[0], "print_authtok") == 0) {
+		const void* authtok = NULL;
+		pam_get_item(pamh, PAM_AUTHTOK, &authtok);
+		pam_info(pamh, "TOKEN <%s>", authtok != NULL ? (const char*)authtok : "(null)");
+		return PAM_SUCCESS;
+	}
 	if (argc == 1 && strcmp(argv[0], "set_authtok") == 0) {
 		pam_set_item(pamh, PAM_AUTHTOK, "not the password");
 		return PAM_IGNORE;
+	}
+	for (int i = 0; i < argc; i++) {
+		// As if the right password had been typed
+		if (strcmp(argv[i], "accept") == 0) {
+			pam_set_item(pamh, PAM_AUTHTOK, "typed password");
+			return PAM_SUCCESS;
+		}
 	}
 	const char* path = getenv("PAM_TEST_UNIX_ARGS");
 	if (path != NULL) {

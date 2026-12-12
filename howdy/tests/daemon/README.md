@@ -95,6 +95,7 @@ OPENVINO_DIR=/usr/local/lib/x86_64-linux-gnu/Howdy/.venv/lib/python3.13/site-pac
 - `parity.cc`, `parity.py`, `compare.py`: parity harness for C++ and Python and the comparison
 - `e2e.sh`: runs a single authentication through D-Bus and checks the status
 - `fake_polkit.py`: stand-in for polkit, allows, denies or asks for authentication
+- `fake_credentials.py`: stand-in for the service of systemd that seals and unseals credentials
 - `enroll_test.cc`: runs the guided capture of `howdy add` with short timings
 - `gui_test.cc`, `fake_management.py`: the driver of `run_gui.sh` and the stand-in for the management daemon
 - `dialog_check.sh`: looks at the enrollment dialog from outside (its parent window, clicking "Cancel")

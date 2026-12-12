@@ -291,7 +291,7 @@ expect_contains "the daemon is asked for the models" "$(cat "$FAKE_DAEMON_LOG")"
 expect "the wizard is started without models and keeps running" "$code" 124
 expect_missing "no errors on start" "$(grep -v 'Gtk-WARNING\|Gdk-WARNING' "$T/app.log" || true)" "rror"
 run "$T/howdy" -h
-expect_contains "gui is a command" "$output" "disable, gui, list"
+expect_contains "gui is a command" "$output" "disable, gui, keyring, list"
 
 echo
 [ "$failed" = 0 ] && echo "All tests passed" || echo "Some tests FAILED, logs in $T"

@@ -110,6 +110,7 @@ void authorize(sd_bus* bus, const Options& options);
 
 // Commands, return the exit code and throw CliError
 int run_list(const Options& options);
+int run_keyring(const Options& options);
 int run_remove(const Options& options);
 int run_rename(const Options& options);
 int run_clear(const Options& options);

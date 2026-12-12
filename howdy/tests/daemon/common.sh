@@ -48,6 +48,7 @@ configure() {
 		-e "s|@config_dir@|$T/etc|g" \
 		-e "s|@user_models_dir@|$T/models|g" \
 		-e "s|@models_key_file@||g" \
+		-e "s|@credentials_socket@|$T/credentials.sock|g" \
 		-e "s|@openvino_cache_dir@|$T/cache|g" \
 		-e "s|@dlib_data_dir@|$DLIB_DATA_DIR|g" \
 		-e "s|@openvino_data_dir@|$OPENVINO_DATA_DIR|g" \
@@ -112,6 +113,8 @@ BASE_SOURCES=(
 	"$SRC_DIR/common/caller.cc"
 	"$SRC_DIR/common/trusted_file.cc"
 	"$SRC_DIR/common/model_crypto.cc"
+	"$SRC_DIR/common/keyring_secret.cc"
+	"$SRC_DIR/common/credentials.cc"
 	"$SRC_DIR/common/polkit.cc"
 	"$SRC_DIR/common/management_client.cc"
 )

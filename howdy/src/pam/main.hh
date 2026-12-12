@@ -37,11 +37,6 @@ enum class Workaround : std::uint_fast8_t { Off, Input, Native };
 
 enum class Availability : std::uint_fast8_t { Unknown, Available, Unavailable };
 
-// Part of the definition of pam_handle so we can access the authtok to reset it for password auth
-struct pam_handle {
-	char* authtok;
-};
-
 // Parse string to Workaround enum
 inline Workaround get_workaround(const std::string& workaround) {
 	if (workaround == "input") {

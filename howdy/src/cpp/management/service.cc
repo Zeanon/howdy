@@ -12,6 +12,7 @@
 #include <systemd/sd-daemon.h>
 
 #include "caller.hh"
+#include "keyring_secret.hh"
 #include "paths.hh"
 #include "polkit.hh"
 #include "util.hh"
@@ -34,13 +35,16 @@ struct Method {
 // from other failures
 constexpr const char* NOT_AUTHORIZED_ERROR = paths::MANAGEMENT_NOT_AUTHORIZED_ERROR;
 
-constexpr std::array<Method, 6> METHODS{{
+constexpr std::array<Method, 9> METHODS{{
 	{"Add", "s", paths::MANAGEMENT_ADD_ERROR, "Failed to add face model"},
 	{"List", "", paths::MANAGEMENT_LIST_ERROR, "Failed to list face models"},
 	{"Remove", "xsx", paths::MANAGEMENT_REMOVE_ERROR, "Failed to remove face model"},
 	{"Rename", "xsxs", paths::MANAGEMENT_RENAME_ERROR, "Failed to rename face model"},
 	{"Clear", "", paths::MANAGEMENT_CLEAR_ERROR, "Failed to clear face models"},
 	{"Compare", "sad", paths::MANAGEMENT_COMPARE_ERROR, "Failed to compare the face"},
+	{"SetSecret", "s", paths::MANAGEMENT_ADD_ERROR, "Failed to store the keyring password"},
+	{"HasSecret", "", paths::MANAGEMENT_LIST_ERROR, "Failed to look for the keyring password"},
+	{"RemoveSecret", "", paths::MANAGEMENT_REMOVE_ERROR, "Failed to remove the keyring password"},
 }};
 
 void check(int r, const char* what) {
@@ -101,6 +105,11 @@ struct ManagementService::Request {
 	std::vector<double> encoding;
 	// Rename: the new label
 	std::string label;
+
+	// argument can be the password of the wallet, also after a failure or without an authorization
+	~Request() {
+		explicit_bzero(argument.data(), argument.size());
+	}
 };
 
 ManagementService::ManagementService(sd_bus* bus, sd_event* event, ModelStore store) : bus_(bus), event_(event), store_(std::move(store)) {
@@ -151,6 +160,10 @@ int ManagementService::handle(sd_bus_message* message) {
 			const char* user = nullptr;
 			check(sd_bus_message_read(message, "s", &user), "Failed to read the user");
 			request->username = user;
+		}
+		if (method->name == "SetSecret") {
+			// The buffers of the message are wiped when it is freed
+			check(sd_bus_message_sensitive(message), "Failed to protect the password");
 		}
 		if (method->name == "Remove" || method->name == "Rename") {
 			check(sd_bus_message_read(message, "x", &request->model_id), "Failed to read the id of the model");
@@ -284,6 +297,15 @@ void ManagementService::execute(const Request& request) {
 			sd_bus_reply_method_return(
 				request.message, "bds", match.has_value() ? 1 : 0, match.has_value() ? match->value : 0.0, match.has_value() ? match->label.c_str() : ""),
 			"Failed to send the reply");
+	} else if (name == "SetSecret") {
+		store_keyring_secret(paths::USER_MODELS_DIR, request.username, request.argument);
+		check(sd_bus_reply_method_return(request.message, "b", 1), "Failed to send the reply");
+	} else if (name == "HasSecret") {
+		check(
+			sd_bus_reply_method_return(request.message, "b", has_keyring_secret(paths::USER_MODELS_DIR, request.username) ? 1 : 0), "Failed to send the reply");
+	} else if (name == "RemoveSecret") {
+		remove_keyring_secret(paths::USER_MODELS_DIR, request.username);
+		check(sd_bus_reply_method_return(request.message, "b", 1), "Failed to send the reply");
 	} else {
 		store_.clear(request.username);
 		check(sd_bus_reply_method_return(request.message, "b", 1), "Failed to send the reply");

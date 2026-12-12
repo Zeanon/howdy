@@ -62,6 +62,18 @@
                send_interface="@management_interface@"
                send_type="method_call"
                send_member="Clear"/>
+        <allow send_destination="@management_bus@"
+               send_interface="@management_interface@"
+               send_type="method_call"
+               send_member="SetSecret"/>
+        <allow send_destination="@management_bus@"
+               send_interface="@management_interface@"
+               send_type="method_call"
+               send_member="HasSecret"/>
+        <allow send_destination="@management_bus@"
+               send_interface="@management_interface@"
+               send_type="method_call"
+               send_member="RemoveSecret"/>
         <!-- Only the daemon (root) sends the popup signals. The system bus lets
              every user send signals by default, so anybody could show a text in
              the popup of another user. -->

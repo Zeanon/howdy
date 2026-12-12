@@ -34,6 +34,9 @@ Enable (0) or disable (1) Howdy.
 \fBgui\fR
 Open the configuration window (also started as howdy-gtk). With \fB\-\-force\-onboarding\fR it starts the setup wizard.
 .TP
+\fBkeyring\fR set|status|remove
+Store the password of the wallet (KWallet) or keyring (GNOME Keyring) of a user, so that a login with Howdy (face, fingerprint or password) unlocks it. It is sealed to the TPM with systemd\-creds.
+.TP
 \fBlist\fR
 List the face models of a user.
 .TP

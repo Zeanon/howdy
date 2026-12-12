@@ -47,6 +47,13 @@ void rename_model(
 
 void clear_models(sd_bus* bus, const std::string& user);
 
+// The password of the wallet or keyring of the user, which the daemon stores encrypted
+void set_keyring_secret(sd_bus* bus, const std::string& user, const char* secret);
+
+bool has_keyring_secret_stored(sd_bus* bus, const std::string& user);
+
+void remove_stored_keyring_secret(sd_bus* bus, const std::string& user);
+
 // Let the daemon compare a face with the models of the user, which it does not give out.
 // The metric is "euclidean" (dlib) or "dot" (OpenVINO), see ModelStore::compare().
 // std::nullopt if the user has no model for the encoding. Only root may ask (it is not
