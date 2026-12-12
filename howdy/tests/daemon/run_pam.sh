@@ -43,6 +43,9 @@ if [ -z "${HOWDY_IN_NAMESPACE:-}" ]; then
 	# Between the two the one of the test, which writes down the arguments it gets
 	"$CXX" -shared -fPIC -fexceptions -x c -DREAL_PAM_UNIX="\"${PAM_UNIX:-/nonexistent/pam_unix.so}\"" "$TEST_DIR/fake_pam_unix.c" -o "$PAM_DIR/fake_pam_unix.so" -lpam
 	sed -i "s|@pam_unix_path@|$PAM_DIR/fake_pam_unix.so|" "$PAM_DIR/vars.hh"
+	"$CXX" -shared -fPIC -x c "$TEST_DIR/fake_pam_kwallet.c" -o "$PAM_DIR/fake_pam_kwallet.so" -lpam
+	sed -i "s|@pam_module_dir@|$PAM_DIR|" "$PAM_DIR/vars.hh"
+	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -fPIC -shared -I"$PAM_DIR" -I"$PAM_SRC_DIR" "$PAM_SRC_DIR/if_authtok.cc" -o "$PAM_DIR/pam_howdy_if_authtok.so" -lpam
 	read -r -a PAM_CFLAGS <<< "$(pkg-config --cflags INIReader libsystemd libevdev | system_includes)"
 	read -r -a PAM_LIBS <<< "$(pkg-config --libs INIReader libsystemd libevdev)"
 	"$CXX" -std=c++20 "${PAM_SANITIZE[@]}" -fPIC -shared -DGETTEXT_PACKAGE='"howdy"' -DLOCALEDIR='"/nonexistent"' -I"$PAM_DIR" -I"$PAM_SRC_DIR" -I"$SRC_DIR/common" "${PAM_CFLAGS[@]}" \
@@ -1173,6 +1176,15 @@ run_service() { OUT=$(LD_PRELOAD="$PRELOAD" "$PAM_DIR/pam_test" "$CONFDIR" "$1" 
 run_service howdy-keyring
 expect "without a stored password: authenticated" "$(result_of)" 0
 expect "and none is made up" "$(has "TOKEN <(null)>")" yes
+# pam_howdy_if_authtok.so only calls the module of its argument with a password
+printf 'auth required %s\nauth optional %s fake_pam_kwallet.so kdehome=x\nsession required %s\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/pam_howdy_if_authtok.so" "$PAM_DIR/fake_pam_kwallet.so" > "$CONFDIR/howdy-kwallet"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/etc/config.ini" "$T/etc/config.ini" core.keyring_services=howdy-keyring,howdy-kwallet
+chmod 644 "$T/etc/config.ini"
+export PAM_TEST_SESSION=1
+run_service howdy-kwallet
+expect "the wrapper without a password: authenticated" "$(result_of)" 0
+expect "the module is not called" "$(has "KWALLET")" no
+expect "nor for the credentials" "$(has "SETCRED")" no
 expect "the password is stored" "$(manage SetSecret ss "$USER_NAME" "correct horse")" "b true"
 expect "and known to be there" "$(manage HasSecret s "$USER_NAME")" "b true"
 expect "sealed to the TPM" "$(head -1 "$T/credentials.log")" "io.systemd.Credentials.Encrypt howdy-keyring-$USER_NAME tpm2"
@@ -1180,6 +1192,32 @@ expect_missing "not on the disk in the clear" "$(cat "$T/models/$USER_NAME.keyri
 run_service howdy-keyring
 expect "with a stored password: authenticated" "$(result_of)" 0
 expect "the next modules get it" "$(has "TOKEN <correct horse>")" yes
+run_service howdy-kwallet
+expect "the wrapper with a password: the module gets it and its arguments" "$(has "KWALLET <correct horse> kdehome=x")" yes
+expect "it sets the credentials too" "$(has "SETCRED")" yes
+expect "what it keeps is there at the session" "$(has "SESSION <correct horse>")" yes
+unset PAM_TEST_SESSION
+# The same module on a line before the password is there and on one after it: only the second one is called,
+# also for the credentials
+printf 'auth optional %s %s before\nauth required %s\nauth optional %s %s after\n' "$PAM_DIR/pam_howdy_if_authtok.so" fake_pam_kwallet.so \
+	"$PAM_DIR/pam_howdy.so" "$PAM_DIR/pam_howdy_if_authtok.so" fake_pam_kwallet.so > "$CONFDIR/howdy-kwallet"
+PAM_TEST_SESSION=1 run_service howdy-kwallet
+expect "two lines with one module: each has its own credentials" "$(grep -c 'SETCRED' <<< "$OUT" || true)" 1
+# A full path, and what can not be called is an error, not a silent success
+for module in "$PAM_DIR/fake_pam_kwallet.so:0" "no_such_module.so:28" ":3"; do
+	printf 'auth required %s\nauth required %s %s\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/pam_howdy_if_authtok.so" "${module%:*}" > "$CONFDIR/howdy-kwallet"
+	run_service howdy-kwallet
+	expect "the wrapper with the argument '${module%:*}'" "$(result_of)" "${module##*:}"
+done
+# A module that is not there is written to the log, not with quiet_missing. The options of the module stay its own.
+"$CXX" -shared -fPIC -x c "$TEST_DIR/fake_syslog.c" -o "$PAM_DIR/fake_syslog.so"
+for case in "no_such_module.so:28:yes" "quiet_missing no_such_module.so:28:no" "quiet_missing fake_pam_kwallet.so quiet_missing:0:no"; do
+	IFS=: read -r arguments result logged <<< "$case"
+	printf 'auth required %s\nauth required %s %s\n' "$PAM_DIR/pam_howdy.so" "$PAM_DIR/pam_howdy_if_authtok.so" "$arguments" > "$CONFDIR/howdy-kwallet"
+	PRELOAD="$PRELOAD:$PAM_DIR/fake_syslog.so" run_service howdy-kwallet
+	expect "the wrapper with '$arguments'" "$(result_of) $(has "SYSLOG pam_howdy: Failed to load")" "$result $logged"
+done
+expect "the module gets what comes after its name" "$(has "KWALLET <correct horse> quiet_missing")" yes
 run_service howdy-other
 expect "a service that is not listed: authenticated" "$(result_of)" 0
 expect "and gets no password" "$(has "TOKEN <(null)>")" yes

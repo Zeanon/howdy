@@ -311,7 +311,13 @@ It needs:
 - The management daemon and the command line program, the C++ or the Python ones. The PAM module is C++ in any case.
 - A service of PAM that is listed in `keyring_services` in `[core]` and runs as root, as a login screen does. Lock screens of a session are not served.
 - The Howdy line of that file has to jump past `pam_unix` after a success (`success=2` as in the sample for GDM, not `optional`). Else `pam_unix` checks the stored password, or asks for one if there is none.
-- `pam_kwallet5` or `pam_gnome_keyring` in that file of `/etc/pam.d`, in the `auth` part (and with `auto_start` in the session part) **after** Howdy, where a success of Howdy still reaches them. After `sufficient pam_howdy.so` they are skipped.
+- `pam_kwallet5.so` (through `pam_howdy_if_authtok.so`, see below) or `pam_gnome_keyring.so` in that file of `/etc/pam.d`, in the `auth` part **after** Howdy, where a success of Howdy still reaches them. After `sufficient pam_howdy.so` they are skipped. The session part is the usual one, `pam_kwallet5.so auto_start` or `pam_gnome_keyring.so auto_start`.
+
+```
+auth		optional		pam_howdy_if_authtok.so pam_kwallet5.so
+```
+
+`pam_howdy_if_authtok.so [quiet_missing] <module> [arguments]` calls the module with these arguments, but only if a password is there. The module is a name from the directory of `pam_unix.so` or a full path. With `quiet_missing` nothing is written to the log if the module is not installed. Do not put `pam_kwallet5.so` without it in the `auth` part: without a password (a face or a finger, and none stored) it asks for one, and the login screen of GDM can crash at that. The same goes for any other module that asks for a password after Howdy. Use it only for modules that take the password on the side: a module that decides about the login would be skipped without a password.
 
 After a login of Howdy by face, fingerprint or password the stored password is put into `PAM_AUTHTOK`, also in place of the one that was typed. If another module after Howdy needs the login password and the wallet has another one, do not list that service. A password that is checked by another module than Howdy reaches the wallet as it was typed. Without a stored password (or if it can not be unsealed) a face or a finger leaves none, and the wallet stays closed. When you change the password of the wallet, store it again.
 

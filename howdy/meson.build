@@ -127,6 +127,8 @@ if pam_unix_path == ''
 	message('Using ' + pam_unix_path + ' as pam_unix, set pam_unix_path to change it')
 endif
 pam_module_conf_data.set('pam_unix_path', pam_unix_path)
+# The other modules of the system lie next to it
+pam_module_conf_data.set('pam_module_dir', import('fs').parent(pam_unix_path))
 pam_config_dir = get_option('prefix') / get_option('datadir') / 'pam-configs'
 if (get_option('pam_config_dir') != '')
 	pam_config_dir = get_option('pam_config_dir')
@@ -183,6 +185,21 @@ shared_library(
 		paths_h,
 	],
 	# The module uses C++20 (jthread, std::format, starts_with), say it instead of relying on the default of the compiler
+	override_options: ['cpp_std=c++20'],
+	install: true,
+	install_dir: pamdir,
+	install_tag: 'pam_module',
+	install_mode: 'rw-r--r--',
+	name_prefix: ''
+)
+
+shared_library(
+	'pam_howdy_if_authtok',
+	'src/pam/if_authtok.cc',
+	dependencies: [libpam],
+	link_depends: [
+		paths_h,
+	],
 	override_options: ['cpp_std=c++20'],
 	install: true,
 	install_dir: pamdir,

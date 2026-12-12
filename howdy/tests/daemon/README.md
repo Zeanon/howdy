@@ -96,6 +96,8 @@ OPENVINO_DIR=/usr/local/lib/x86_64-linux-gnu/Howdy/.venv/lib/python3.13/site-pac
 - `e2e.sh`: runs a single authentication through D-Bus and checks the status
 - `fake_polkit.py`: stand-in for polkit, allows, denies or asks for authentication
 - `fake_credentials.py`: stand-in for the service of systemd that seals and unseals credentials
+- `fake_pam_kwallet.c`: stand-in for pam_kwallet5, for the tests of `pam_howdy_if_authtok.so`
+- `fake_syslog.c`: prints what a module writes to the system log
 - `enroll_test.cc`: runs the guided capture of `howdy add` with short timings
 - `gui_test.cc`, `fake_management.py`: the driver of `run_gui.sh` and the stand-in for the management daemon
 - `python_gui_test.py`: the keyring tab and the keyring step of the wizard of the Python windows, without the daemon, run by `run_gui.sh`

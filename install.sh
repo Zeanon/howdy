@@ -267,28 +267,32 @@ pam_files_naming() {
     return "$found"
 }
 
-# A pam_howdy.so that an older installation has put into another directory is not
-# removed: a PAM file that names its full path would go on loading it. It is reported,
-# with the files that name it.
+# A module that an older installation has put into another directory is not removed:
+# a PAM file that names its full path would go on loading it. It is reported, with the
+# files that name it. The argument is where pam_howdy.so is now, the others are next to it.
 report_old_pam_modules() {
-    local installed="$1" old real reported=" "
-    for old in /usr/lib/security/pam_howdy.so /lib/security/pam_howdy.so /usr/lib64/security/pam_howdy.so \
-        /usr/lib/*/security/pam_howdy.so /usr/local/lib/security/pam_howdy.so /usr/local/lib/*/security/pam_howdy.so; do
-        # (-ef: /lib is a link to /usr/lib on most systems)
-        if [ ! -e "$old" ] || [ "$old" -ef "$installed" ]; then
-            continue
-        fi
-        real="$(realpath -- "$old")"
-        if [[ "$reported" == *" $real "* ]]; then
-            continue
-        fi
-        reported+="$real "
-        echo
-        echo -e "\033[38;5;208mAn older PAM module is left at $old, the new one is $installed\e[0m"
-        echo "Run 'sudo pam-auth-update', install the additional PAM files again if you use them,"
-        echo "and delete the old module when nothing names it any more. It is named in:"
-        # With and without /usr, both lead to it
-        pam_files_naming "${real#/usr}" || echo "(no file in /etc/pam.d)"
+    local installed="$1" name directory old real reported=" "
+    local directories=(/usr/lib/security /lib/security /usr/lib64/security /usr/lib/*/security
+        /usr/local/lib/security /usr/local/lib/*/security)
+    for directory in "${directories[@]}"; do
+        for name in pam_howdy.so pam_howdy_if_authtok.so; do
+            old="$directory/$name"
+            # (-ef: /lib is a link to /usr/lib on most systems)
+            if [ ! -e "$old" ] || [ "$old" -ef "${installed%/*}/$name" ]; then
+                continue
+            fi
+            real="$(realpath -- "$old")"
+            if [[ "$reported" == *" $real "* ]]; then
+                continue
+            fi
+            reported+="$real "
+            echo
+            echo -e "\033[38;5;208mAn older PAM module is left at $old, the new one is ${installed%/*}/$name\e[0m"
+            echo "Run 'sudo pam-auth-update', install the additional PAM files again if you use them,"
+            echo "and delete the old module when nothing names it any more. It is named in:"
+            # With and without /usr, both lead to it
+            pam_files_naming "${real#/usr}" || echo "(no file in /etc/pam.d)"
+        done
     done
 }
 

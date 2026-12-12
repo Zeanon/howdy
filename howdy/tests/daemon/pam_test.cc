@@ -7,6 +7,7 @@
 //                              its own in a second thread, its result is a PARALLEL line
 //   PAM_TEST_TTY_PROMPT=1      a password prompt waits for a line at the terminal (/dev/tty) without echo, as
 //                              sudo does it, and an ECHO line says at the end whether the terminal echoes
+//   PAM_TEST_SESSION=1         set the credentials, open and close a session after a successful authentication
 //   PAM_TEST_SERIAL=1          the conversation answers one call at a time: a message waits while a prompt is
 //                              open
 //   PAM_TEST_HOLD_PROMPT=<file>  a password prompt is answered once the file is there, as by somebody who is typing
@@ -170,6 +171,11 @@ bool authenticate(const char* confdir, const char* service, const char* user, in
 		}
 		std::printf("%s %d %s\n", label, result, pam_strerror(handle, result));
 		std::fflush(stdout);
+	}
+	if (result == PAM_SUCCESS && std::getenv("PAM_TEST_SESSION") != nullptr) {
+		pam_setcred(handle, PAM_ESTABLISH_CRED);
+		pam_open_session(handle, 0);
+		pam_close_session(handle, 0);
 	}
 	pam_end(handle, result);
 	return true;
