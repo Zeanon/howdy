@@ -77,7 +77,8 @@ CONF
 failed=0
 # expect <name> <actual> <expected prefix>
 expect() {
-	if [[ "$2" == "$3"* ]]; then echo "PASS  $1: $2"; else echo "FAIL  $1: got '$2', expected '$3'"; failed=1; fi
+	# Nothing expected means nothing: every text starts with the empty one
+	if [[ "$2" == "$3"* && ( -n "$3" || -z "$2" ) ]]; then echo "PASS  $1: $2"; else echo "FAIL  $1: got '$2', expected '$3'"; failed=1; fi
 }
 # expect_contains <name> <actual> <expected substring>
 expect_contains() {
