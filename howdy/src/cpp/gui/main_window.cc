@@ -14,6 +14,7 @@
 
 #include "model_limits.hh"
 #include "process.hh"
+#include "secret_buffer.hh"
 
 namespace gtkui {
 
@@ -515,6 +516,7 @@ void MainWindow::prompt_for_keyring_secret() {
 		gtk_label_set_xalign(GTK_LABEL(label), 1.0F);
 		gtk_grid_attach(GTK_GRID(grid), label, 0, i, 1, 1);
 		entries[i] = gtk_entry_new();
+		use_secret_buffer(GTK_ENTRY(entries[i]));
 		gtk_entry_set_visibility(GTK_ENTRY(entries[i]), FALSE);
 		gtk_entry_set_input_purpose(GTK_ENTRY(entries[i]), GTK_INPUT_PURPOSE_PASSWORD);
 		gtk_entry_set_width_chars(GTK_ENTRY(entries[i]), 24);
@@ -527,24 +529,23 @@ void MainWindow::prompt_for_keyring_secret() {
 	gtk_widget_show_all(dialog);
 
 	const gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-	std::string password = gtk_entry_get_text(GTK_ENTRY(entries[0]));
-	std::string repeated = gtk_entry_get_text(GTK_ENTRY(entries[1]));
-	// The text of the fields is gone with the dialog
-	gtk_entry_set_text(GTK_ENTRY(entries[0]), "");
-	gtk_entry_set_text(GTK_ENTRY(entries[1]), "");
-	gtk_widget_destroy(dialog);
+	gtk_widget_hide(dialog);
 
 	if (response == GTK_RESPONSE_OK) {
-		if (password.empty()) {
+		// Not copied out of the fields, whose memory is locked
+		const char* password = gtk_entry_get_text(GTK_ENTRY(entries[0]));
+		if (*password == '\0') {
 			error(S("No password given, nothing was stored"), "");
-		} else if (password != repeated) {
+		} else if (std::strcmp(password, gtk_entry_get_text(GTK_ENTRY(entries[1]))) != 0) {
 			error(S("The passwords are not the same, nothing was stored"), "");
 		} else {
 			set_keyring_secret(password);
 		}
 	}
-	explicit_bzero(password.data(), password.size());
-	explicit_bzero(repeated.data(), repeated.size());
+	// The text of the fields is gone with the dialog
+	gtk_entry_set_text(GTK_ENTRY(entries[0]), "");
+	gtk_entry_set_text(GTK_ENTRY(entries[1]), "");
+	gtk_widget_destroy(dialog);
 }
 
 void MainWindow::ask_to_remove_keyring_secret() {
@@ -581,7 +582,7 @@ void MainWindow::reload_keyring_status(std::function<void()> done) {
 	});
 }
 
-void MainWindow::set_keyring_secret(const std::string& secret, std::function<void()> done) {
+void MainWindow::set_keyring_secret(const char* secret, std::function<void()> done) {
 	set_busy(true);
 	const auto alive = alive_;
 	client_.set_secret(user_, secret, [this, alive, done = std::move(done)](const ManagementResult& result) {

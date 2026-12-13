@@ -102,8 +102,9 @@ class Onboarding {
 	// Asks before a stored password is replaced, then sends the one of the fields
 	void store_keyring_password();
 	void send_keyring_password();
-	// The password of the two fields, empty (and the reason is shown) if it can not be stored
-	[[nodiscard]] std::string typed_keyring_password();
+	// The password of the two fields, in the buffer of the first one. nullptr (and the reason is shown)
+	// if it can not be stored
+	[[nodiscard]] const char* typed_keyring_password() const;
 	void finish();
 
 	// The camera that is selected in the list of slide 3, false if there is none

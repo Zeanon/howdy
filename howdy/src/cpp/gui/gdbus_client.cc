@@ -193,16 +193,16 @@ void ManagementClient::has_secret(const std::string& user, Callback callback) {
 	call("HasSecret", g_variant_new("(s)", user.c_str()), std::move(callback), true);
 }
 
-void ManagementClient::set_secret(const std::string& user, const std::string& secret, Callback callback) {
+void ManagementClient::set_secret(const std::string& user, const char* secret, Callback callback) {
 	// The pipe refers to the memory it is made from until the daemon has read it, the field can be
 	// changed or gone by then. So it is made from a copy that is kept for the answer.
 	auto kept = std::make_shared<howdy::LockedPage>();
-	const std::size_t length = secret.size();
+	const std::size_t length = std::strlen(secret);
 	int fd = -1;
 	if (kept->data() == nullptr || length >= howdy::LockedPage::SIZE) {
 		errno = kept->data() == nullptr ? ENOMEM : EMSGSIZE;
 	} else {
-		std::memcpy(kept->data(), secret.data(), length);
+		std::memcpy(kept->data(), secret, length);
 		fd = howdy::secret_pipe(kept->data(), length);
 	}
 	if (fd < 0) {

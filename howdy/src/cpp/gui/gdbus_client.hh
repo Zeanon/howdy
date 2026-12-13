@@ -55,7 +55,7 @@ class ManagementClient {
 
 	// The password of the wallet or keyring, sealed to the TPM by the daemon. It only goes in.
 	void has_secret(const std::string& user, Callback callback);
-	void set_secret(const std::string& user, const std::string& secret, Callback callback);
+	void set_secret(const std::string& user, const char* secret, Callback callback);
 	void remove_secret(const std::string& user, Callback callback);
 
   private:

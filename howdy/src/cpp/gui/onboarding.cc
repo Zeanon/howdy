@@ -20,6 +20,7 @@
 #include "main_window.hh"
 #include "paths.hh"
 #include "process.hh"
+#include "secret_buffer.hh"
 
 namespace gtkui {
 
@@ -234,6 +235,8 @@ Onboarding::Onboarding(const std::string& glade_path, Options options) : options
 		slides_.push_back(widget(("slide" + std::to_string(i)).c_str()));
 	}
 
+	use_secret_buffer(GTK_ENTRY(widget("keyringentry")));
+	use_secret_buffer(GTK_ENTRY(widget("keyringrepeat")));
 	g_signal_connect(widget("keyringstorebutton"), "clicked", G_CALLBACK(on_keyring_store), this);
 
 	on_error_ = [this](const std::string& title, const std::string& detail) {
@@ -600,28 +603,25 @@ void Onboarding::on_keyring_store(GtkButton* /*button*/, gpointer data) {
 	static_cast<Onboarding*>(data)->store_keyring_password();
 }
 
-std::string Onboarding::typed_keyring_password() {
+const char* Onboarding::typed_keyring_password() const {
 	GtkWidget* result = widget("keyringresult");
-	std::string password = gtk_entry_get_text(GTK_ENTRY(widget("keyringentry")));
-	std::string repeated = gtk_entry_get_text(GTK_ENTRY(widget("keyringrepeat")));
+	// Not copied out of the fields, whose memory is locked
+	const char* password = gtk_entry_get_text(GTK_ENTRY(widget("keyringentry")));
 
-	if (password.empty()) {
+	if (*password == '\0') {
 		set_label(result, S("No password given, nothing was stored"));
-	} else if (password != repeated) {
+	} else if (std::strcmp(password, gtk_entry_get_text(GTK_ENTRY(widget("keyringrepeat")))) != 0) {
 		set_label(result, S("The passwords are not the same, nothing was stored"));
-		explicit_bzero(password.data(), password.size());
-		password.clear();
+	} else {
+		return password;
 	}
-	explicit_bzero(repeated.data(), repeated.size());
-	return password;
+	return nullptr;
 }
 
 void Onboarding::store_keyring_password() {
-	std::string password = typed_keyring_password();
-	if (password.empty()) {
+	if (typed_keyring_password() == nullptr) {
 		return;
 	}
-	explicit_bzero(password.data(), password.size());
 
 	const auto alive = alive_;
 	gtk_widget_set_sensitive(widget("keyringstorebutton"), FALSE);
@@ -647,8 +647,8 @@ void Onboarding::store_keyring_password() {
 }
 
 void Onboarding::send_keyring_password() {
-	std::string password = typed_keyring_password();
-	if (password.empty()) {
+	const char* password = typed_keyring_password();
+	if (password == nullptr) {
 		gtk_widget_set_sensitive(widget("keyringstorebutton"), TRUE);
 		return;
 	}
@@ -668,7 +668,6 @@ void Onboarding::send_keyring_password() {
 			set_label(widget("keyringresult"), std::string(S("Error while storing the password")) + ": " + reply.error);
 		}
 	});
-	explicit_bzero(password.data(), password.size());
 }
 
 void Onboarding::finish() {

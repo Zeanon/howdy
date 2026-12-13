@@ -104,7 +104,7 @@ class MainWindow {
 	// The password of the wallet or keyring. The state is shown in the tab, a failure of the
 	// password goes to the error handler.
 	void reload_keyring_status(std::function<void()> done = {});
-	void set_keyring_secret(const std::string& secret, std::function<void()> done = {});
+	void set_keyring_secret(const char* secret, std::function<void()> done = {});
 	void remove_keyring_secret(std::function<void()> done = {});
 	[[nodiscard]] bool keyring_stored() const {
 		return keyring_stored_;

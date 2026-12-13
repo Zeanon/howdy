@@ -446,6 +446,27 @@ int test_onboarding(int argc, char** argv) {
 		const auto type = [&](const char* id, const char* text) { gtk_entry_set_text(GTK_ENTRY(wizard.widget(id)), text); };
 		click("keyringstorebutton");
 		std::cout << "keyring result: " << result() << "\n";
+
+		// The field keeps its text in a buffer of its own, edited here with characters of more than a byte
+		GtkEntry* entry = GTK_ENTRY(wizard.widget("keyringentry"));
+		gtk_entry_set_text(entry, "pässwörd");
+		gtk_editable_delete_text(GTK_EDITABLE(entry), 1, 3);
+		int position = 1;
+		gtk_editable_insert_text(GTK_EDITABLE(entry), "€x", -1, &position);
+		std::ifstream status("/proc/self/status");
+		std::string line;
+		bool locked = false;
+		while (std::getline(status, line)) {
+			if (line.rfind("VmLck:", 0) == 0) {
+				locked = std::strtol(line.c_str() + 6, nullptr, 10) > 0;
+			}
+		}
+		std::cout << "keyring field: " << G_OBJECT_TYPE_NAME(gtk_entry_get_buffer(entry)) << " | " << gtk_entry_get_text(entry) << " | "
+				  << gtk_entry_get_text_length(entry) << " | locked: " << (locked ? "yes" : "no") << "\n";
+		// Never a shortened password
+		type("keyringentry", std::string(5000, 'x').c_str());
+		std::cout << "keyring field, far too long: " << std::strlen(gtk_entry_get_text(entry)) << "\n";
+
 		type("keyringentry", "correct horse");
 		type("keyringrepeat", "another");
 		click("keyringstorebutton");

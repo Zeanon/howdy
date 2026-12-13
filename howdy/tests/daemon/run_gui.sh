@@ -218,6 +218,8 @@ expect_contains "the balanced certainty is a percentage" "$calls" "pkexec $T/bin
 expect_contains "the wizard can be finished" "$output" "finish button shown: yes"
 expect_contains "the keyring slide can be skipped" "$output" "keyring slide: next usable: yes"
 expect_contains "an empty password is not stored" "$output" "keyring result: No password given, nothing was stored"
+expect_contains "the password field edits its text in locked memory" "$output" "keyring field: SecretBuffer | p€xswörd | 8 | locked: yes"
+expect_contains "and takes all of a text or nothing" "$output" "keyring field, far too long: 0"
 expect_contains "a password that is not repeated is not stored" "$output" "keyring result: The passwords are not the same, nothing was stored"
 expect_contains "the password is stored" "$output" "keyring result: The password is stored"
 expect_contains "and is not kept in the window" "$output" "keyring entry emptied: yes"

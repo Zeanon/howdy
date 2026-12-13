@@ -515,6 +515,7 @@ if build_cli
 			'src/cpp/gui/model_enroller.cc',
 			'src/cpp/gui/onboarding.cc',
 			'src/cpp/gui/process.cc',
+			'src/cpp/gui/secret_buffer.cc',
 			'src/cpp/gui/video_preview.cc',
 		]
 		cli_deps += [gio]
