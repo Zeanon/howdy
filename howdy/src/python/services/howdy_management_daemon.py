@@ -19,6 +19,7 @@ from .file_util import (
 )
 from .keyring_secret import (
 	has_keyring_secret,
+	read_secret,
 	remove_keyring_secret,
 	store_keyring_secret,
 )
@@ -150,6 +151,15 @@ def notify_stopping():
 		syslog.syslog(syslog.LOG_WARNING, f"Failed to notify systemd: {exc}")
 
 
+def close_descriptors(msg):
+	"""The file descriptors that came with a message, nobody else closes them"""
+	for fd in msg.unix_fds:
+		try:
+			os.close(fd)
+		except OSError:
+			pass
+
+
 class NotAuthorized(Exception):
 	"""The caller may not manage the face models"""
 
@@ -171,7 +181,7 @@ class ManagementInterface:
 			"Rename": ("xsxs", self.rename),
 			"Clear": ("", self.clear),
 			"Compare": ("sad", self.compare),
-			"SetSecret": ("s", self.set_secret),
+			"SetSecret": ("h", self.set_secret),
 			"HasSecret": ("", self.has_secret),
 			"RemoveSecret": ("", self.remove_secret),
 		}
@@ -212,6 +222,13 @@ class ManagementInterface:
 			await asyncio.wait(set(self.tasks))
 
 	def handle_message(self, msg):
+		handled = self.dispatch(msg)
+		# Descriptors that came with a call nobody takes would stay open
+		if not handled:
+			close_descriptors(msg)
+		return handled
+
+	def dispatch(self, msg):
 		if (
 			msg.message_type != MessageType.METHOD_CALL
 			or msg.path != MANAGEMENT_PATH
@@ -235,6 +252,7 @@ class ManagementInterface:
 		self.tasks.add(task)
 
 		def task_finished(task):
+			close_descriptors(msg)
 			self.tasks.discard(task)
 
 			if not self.tasks:
@@ -496,7 +514,10 @@ class ManagementInterface:
 		no method gives it back, the PAM module unseals it itself."""
 		try:
 			username = await self.get_caller(msg, 1)
-			secret = msg.body[-1]
+			index = msg.body[-1]
+			if not 0 <= index < len(msg.unix_fds):
+				raise ValueError("The pipe of the password is missing")
+			secret = read_secret(msg.unix_fds[index])
 
 			lock = self.user_locks.setdefault(username, asyncio.Lock())
 
@@ -542,7 +563,7 @@ class ManagementInterface:
 
 
 async def main():
-	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+	bus = await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
 
 	management_service = ManagementInterface(bus)
 

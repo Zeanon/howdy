@@ -892,6 +892,30 @@ async def keyring_secret():
 			return reply.error_name
 		return reply.body
 
+	async def hand_over(user, fd):
+		"""SetSecret with this descriptor as the one of the password"""
+		bus.sent.clear()
+		message = Message(
+			destination="org.example.d", path="/p", interface="org.example.I", member="SetSecret",
+			signature="sh", body=[user, 0], unix_fds=[] if fd is None else [fd], sender=":1.9", serial=1,
+		)  # fmt: skip
+		await interface.methods["SetSecret"][1](message)
+		reply = bus.sent[0]
+		if reply.message_type == MessageType.ERROR:
+			return reply.body[0]
+		return reply.body
+
+	async def store(user, password):
+		"""SetSecret as a client does it, with the password in a pipe: the body of the reply, or the
+		text of the error"""
+		read_end, write_end = os.pipe()
+		os.write(write_end, password if isinstance(password, bytes) else password.encode())
+		os.close(write_end)
+		try:
+			return await hand_over(user, read_end)
+		finally:
+			os.close(read_end)
+
 	service = None
 	try:
 		path = os.path.join(models_dir, f"{own}.keyring")
@@ -899,7 +923,7 @@ async def keyring_secret():
 		check("nothing is stored at first", await call("HasSecret", "s", [own]), [False])
 
 		# Without the credential service the password is not stored
-		check("no service, no password", await call("SetSecret", "ss", [own, "correct horse"]), management_module.ADD_ERROR)
+		check("no service, no password", "can not be reached" in await store(own, "correct horse"), True)
 		check("and no file", os.path.exists(path), False)
 
 		service = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_credentials.py"), os.path.join(WORK_DIR, "credentials.sock"), log])
@@ -908,7 +932,7 @@ async def keyring_secret():
 				break
 			await asyncio.sleep(0.05)
 
-		check("the password is stored", await call("SetSecret", "ss", [own, "correct horse"]), [True])
+		check("the password is stored", await store(own, "correct horse"), [True])
 		check("and is there", await call("HasSecret", "s", [own]), [True])
 		check("with the right mode", oct(os.stat(path).st_mode & 0o777), "0o600")
 		with open(path) as handle:
@@ -918,11 +942,37 @@ async def keyring_secret():
 			check("sealed to the TPM under the name of the user", handle.read(), "io.systemd.Credentials.Encrypt howdy-keyring-root tpm2\n")
 		check("the call without the user name works", await call("HasSecret", "", []), [True])
 
-		check("an empty password is refused", await call("SetSecret", "ss", [own, ""]), management_module.ADD_ERROR)
-		check("so is one with a null byte", await call("SetSecret", "ss", [own, "a\0b"]), management_module.ADD_ERROR)
-		check("so is one that is too long", await call("SetSecret", "ss", [own, "x" * 513]), management_module.ADD_ERROR)
+		refused = "must not be empty or longer than 512 bytes"
+		check("an empty password is refused", refused in await store(own, ""), True)
+		check("so is one with a null byte", refused in await store(own, "a\0b"), True)
+		check("so is one that is too long", refused in await store(own, "x" * 513), True)
+		check("and one that is no UTF-8, without a byte of it in the answer", await store(own, b"a\xff"), "The password is not valid UTF-8")
+
+		check("no descriptor", await hand_over(own, None), "The pipe of the password is missing")
+		with open(os.path.abspath(__file__)) as handle:
+			check("a file is no pipe", await hand_over(own, handle.fileno()), "The password has to come through a pipe")
+		# The caller keeps the end to write to open and puts nothing in: the daemon must not wait for it
+		read_end, write_end = os.pipe()
+		check("an empty pipe is not waited for", await hand_over(own, read_end), "Failed to read the password")
+		os.close(read_end)
+		os.close(write_end)
+
+		# Descriptors of a call that nobody takes are closed
+		read_end, write_end = os.pipe()
+		stray = Message(
+			destination="org.example.d", path="/p", interface="org.example.I", member="Other",
+			signature="h", body=[0], unix_fds=[read_end], sender=":1.9", serial=1,
+		)  # fmt: skip
+		check("a call nobody takes is not handled", interface.handle_message(stray), False)
+		try:
+			os.fstat(read_end)
+			still_open = True
+		except OSError:
+			still_open = False
+		check("and its descriptor is closed", still_open, False)
+		os.close(write_end)
 		check("a refused one leaves the stored one", open(path).read(), sealed)
-		check("a name with a slash is refused", await call("SetSecret", "ss", ["../x", "a"]), management_module.ADD_ERROR)
+		check("a name with a slash is refused", "Invalid user name" in await store("../x", "a"), True)
 
 		check("the password is removed", await call("RemoveSecret", "s", [own]), [True])
 		check("and the file is gone", os.path.exists(path), False)
@@ -1041,6 +1091,10 @@ def python_cli_keyring():
 		result = cli("set", typed="once more\n", yes=True)
 		check("cli: set with -y does not ask", ("This will replace" in result[1], stored()), (False, ["howdy-keyring-root", "once more"]))
 		check("cli: the daemon refuses one that is too long", said(cli("set", typed="x" * 513, yes=True), "longer than 512 bytes"), (1, True))
+		# As stdin hands it on under the locale C
+		result = cli("set", typed="abc\udcfcdef\n", yes=True)
+		check("cli: one that is not UTF-8 is refused", said(result, "The input is not valid UTF-8"), (1, True))
+		check("cli: and no byte of it is shown", "position" in result[1], False)
 		check("cli: remove asks, n is no", said(cli("remove", typed="n\n"), 'Interpreting as a "NO"'), (1, True))
 		check("cli: and keeps it", os.path.exists(path), True)
 		check("cli: remove with yes", said(cli("remove", typed="y\n"), "The stored keyring password is deleted"), (0, True))

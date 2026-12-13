@@ -69,7 +69,14 @@ nlohmann::json call(const char* socket_path, const char* method, nlohmann::json 
 	nlohmann::json message;
 	message["method"] = method;
 	message["parameters"] = std::move(parameters);
-	std::string request = message.dump();
+	std::string request;
+	try {
+		request = message.dump();
+	} catch (const nlohmann::json::type_error&) {
+		// Its text would hold a byte of the password
+		wipe_parameters(message);
+		throw std::runtime_error("The text for the credential service of systemd is not valid UTF-8");
+	}
 	wipe_parameters(message);
 	// The null byte ends the message
 	for (std::size_t sent = 0; sent < request.size() + 1;) {

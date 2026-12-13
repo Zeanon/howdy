@@ -86,18 +86,44 @@ def read_password(prompt):
 	return sys.stdin.readline().rstrip("\n")
 
 
-async def call(bus, member, body=()):
+def secret_pipe(password):
+	"""The password goes to the management daemon through a pipe, so that no message of D-Bus
+	holds it. Returns the end to read from, with all of it, which the caller closes"""
+	data = bytearray(password.encode())
+	read_end, write_end = os.pipe()
+	try:
+		# Nothing reads yet: a password that does not fit fails instead of waiting
+		os.set_blocking(write_end, False)
+		if data and os.write(write_end, data) != len(data):
+			raise RuntimeError("The password is too long")
+	except BaseException:
+		os.close(read_end)
+		raise
+	finally:
+		os.close(write_end)
+		data[:] = bytes(len(data))
+	return read_end
+
+
+async def call(bus, member, password=None):
 	user = builtins.howdy_args.user
-	reply = await bus.call(
-		Message(
-			destination=MANAGEMENT_BUS,
-			path=MANAGEMENT_PATH,
-			interface=MANAGEMENT_INTERFACE,
-			member=member,
-			signature="s" * (1 + len(body)),
-			body=[user, *body],
+	pipes = [] if password is None else [secret_pipe(password)]
+	try:
+		reply = await bus.call(
+			Message(
+				destination=MANAGEMENT_BUS,
+				path=MANAGEMENT_PATH,
+				interface=MANAGEMENT_INTERFACE,
+				member=member,
+				# "h" is the place of the pipe among the descriptors
+				signature="sh" if pipes else "s",
+				body=[user, 0] if pipes else [user],
+				unix_fds=pipes,
+			)
 		)
-	)
+	finally:
+		for end in pipes:
+			os.close(end)
 
 	if reply.message_type == MessageType.ERROR:
 		raise RuntimeError(reply.body[0])
@@ -116,7 +142,9 @@ def run_for_gui(action, password=None):
 
 
 async def _run_for_gui(action, password):
-	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+	bus = await MessageBus(
+		bus_type=BusType.SYSTEM, negotiate_unix_fd=True
+	).connect()
 	try:
 		await check_authorization(
 			bus=bus, caller_uid=os.geteuid(), target_user=builtins.howdy_args.user
@@ -124,7 +152,7 @@ async def _run_for_gui(action, password):
 		if action == "status":
 			return bool(await call(bus, "HasSecret"))
 		if action == "set":
-			return await call(bus, "SetSecret", [password])
+			return await call(bus, "SetSecret", password)
 		return await call(bus, "RemoveSecret")
 	finally:
 		bus.disconnect()
@@ -136,7 +164,9 @@ async def _run():
 	if action not in ("set", "remove", "status"):
 		exit(S("Please add what to do: howdy keyring set, remove or status"))
 
-	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+	bus = await MessageBus(
+		bus_type=BusType.SYSTEM, negotiate_unix_fd=True
+	).connect()
 	try:
 		user = builtins.howdy_args.user
 		try:
@@ -216,7 +246,7 @@ async def _run():
 						and read_password("Repeat the password: ") != password
 					):
 						exit(S("The passwords are not the same, nothing was stored"))
-				await call(bus, "SetSecret", [password])
+				await call(bus, "SetSecret", password)
 				print(S("The password is stored"))
 		except SystemExit:
 			raise

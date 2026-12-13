@@ -1,16 +1,20 @@
 #include "management_client.hh"
 
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 
+#include <unistd.h>
+
 #include <nlohmann/json.hpp>
 
 #include "model_time.hh"
 #include "paths.hh"
 #include "polkit.hh"
+#include "secret_pipe.hh"
 
 namespace howdy {
 
@@ -237,11 +241,12 @@ std::optional<FaceMatch> compare_face(
 }
 
 void set_keyring_secret(sd_bus* bus, const std::string& user, const char* secret) {
-	call(bus, "SetSecret", [&](sd_bus_message* message) {
-		// The buffers of the message are wiped when it is freed
-		const int r = sd_bus_message_sensitive(message);
-		return r < 0 ? r : sd_bus_message_append(message, "ss", user.c_str(), secret);
-	});
+	const int fd = secret_pipe(secret, std::strlen(secret));
+	if (fd < 0) {
+		throw std::runtime_error(std::string("Failed to hand over the password: ") + std::strerror(errno));
+	}
+	const std::unique_ptr<const int, void (*)(const int*)> closed(&fd, [](const int* end) { close(*end); });
+	call(bus, "SetSecret", [&](sd_bus_message* message) { return sd_bus_message_append(message, "sh", user.c_str(), fd); });
 }
 
 bool has_keyring_secret_stored(sd_bus* bus, const std::string& user) {

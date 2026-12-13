@@ -1197,10 +1197,17 @@ run_service howdy-kwallet
 expect "the wrapper without a password: authenticated" "$(result_of)" 0
 expect "the module is not called" "$(has "KWALLET")" no
 expect "nor for the credentials" "$(has "SETCRED")" no
-expect "the password is stored" "$(manage SetSecret ss "$USER_NAME" "correct horse")" "b true"
+# The password comes through a pipe, here the one of stdin
+set_secret() { "$HOWDY_PYTHON" -I "$TEST_DIR/set_secret.py" "$ADDR" "$USER_NAME" 2>&1 || true; }
+expect "the password is stored" "$(printf 'correct horse' | set_secret)" "b true"
 expect "and known to be there" "$(manage HasSecret s "$USER_NAME")" "b true"
 expect "sealed to the TPM" "$(head -1 "$T/credentials.log")" "io.systemd.Credentials.Encrypt howdy-keyring-$USER_NAME tpm2"
 expect_missing "not on the disk in the clear" "$(cat "$T/models/$USER_NAME.keyring")" "correct horse"
+expect "a file is no pipe" "$(set_secret < "$T/etc/config.ini")" "Call failed: The password has to come through a pipe"
+# (not a pipeline: the answer is not waited for longer than it takes, however late the client starts)
+expect "an empty pipe is not waited for" "$(set_secret < <(sleep 60))" "Call failed: Failed to read the password"
+expect "no UTF-8" "$(printf 'a\377' | set_secret)" "Call failed: The text for the credential service of systemd is not valid UTF-8"
+expect "too long" "$(printf 'x%.0s' $(seq 513) | set_secret)" "Call failed: The password must not be empty or longer than 512 bytes"
 run_service howdy-keyring
 expect "with a stored password: authenticated" "$(result_of)" 0
 expect "the next modules get it" "$(has "TOKEN <correct horse>")" yes

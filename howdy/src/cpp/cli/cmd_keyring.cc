@@ -9,7 +9,6 @@
 #include <optional>
 #include <string>
 
-#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -17,6 +16,7 @@
 #include "cli.hh"
 #include "credentials.hh"
 #include "management_client.hh"
+#include "secret_pipe.hh"
 #include "util.hh"
 
 namespace howdy::cli {
@@ -70,20 +70,12 @@ class EchoGuard {
 // is no copy in a stream or a string
 class Password {
   public:
-	Password() {
-		// (Not unlocked again: another one can be on the same page, and the program ends soon)
-		mlock(text_.data(), text_.size());
-	}
-	~Password() {
-		explicit_bzero(text_.data(), text_.size());
-	}
-	Password(const Password&) = delete;
-	Password& operator=(const Password&) = delete;
-	Password(Password&&) = delete;
-	Password& operator=(Password&&) = delete;
-
 	// One line of stdin, without its end. Read a byte at a time, so that nothing of it lands anywhere else
 	void read_line() {
+		char* text = page_.data();
+		if (text == nullptr) {
+			throw CliError(S("Could not read the password"));
+		}
 		std::size_t length = 0;
 		char character = 0;
 		for (;;) {
@@ -105,7 +97,7 @@ class Password {
 			}
 			// The rest of the line is read all the same, the next one is not a part of this password
 			if (length < MAX_KEYRING_SECRET) {
-				text_[length] = character;
+				text[length] = character;
 			}
 			++length;
 		}
@@ -114,15 +106,16 @@ class Password {
 		if (length > MAX_KEYRING_SECRET) {
 			throw CliError(std::string(S("The password is too long, the limit in bytes is ")) + std::to_string(MAX_KEYRING_SECRET));
 		}
-		text_[length] = '\0';
+		text[length] = '\0';
 	}
 
 	[[nodiscard]] const char* text() const {
-		return text_.data();
+		return page_.data() != nullptr ? page_.data() : "";
 	}
 
   private:
-	std::array<char, MAX_KEYRING_SECRET + 1> text_{};
+	static_assert(MAX_KEYRING_SECRET < LockedPage::SIZE);
+	LockedPage page_;
 };
 
 // Hides what is typed at the terminal for as long as it lives. Switched once for both passwords: switching

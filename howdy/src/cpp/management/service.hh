@@ -17,7 +17,7 @@ namespace howdy {
 //   Remove(id)            Remove(user, id)   -> b
 //   Clear()               Clear(user)        -> b
 //   Compare(metric, face) Compare(user, metric, face) -> (b found, d value, s label)
-//   SetSecret(password)   SetSecret(user, password) -> b
+//   SetSecret(pipe)       SetSecret(user, pipe) -> b
 //   HasSecret()           HasSecret(user)         -> b
 //   RemoveSecret()        RemoveSecret(user)      -> b
 //

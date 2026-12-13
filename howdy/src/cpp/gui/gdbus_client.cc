@@ -1,8 +1,13 @@
 #include "gdbus_client.hh"
 
+#include <cerrno>
+#include <cstring>
 #include <memory>
 
+#include <gio/gunixfdlist.h>
+
 #include "paths.hh"
+#include "secret_pipe.hh"
 
 namespace gtkui {
 
@@ -149,7 +154,7 @@ void ManagementClient::authorize(Callback callback) {
 		G_VARIANT_TYPE("((bba{ss}))"), G_DBUS_CALL_FLAGS_NONE, TIMEOUT_MSEC, nullptr, on_authorization, pending);
 }
 
-void ManagementClient::call(const char* method, GVariant* parameters, Callback callback, bool asks) {
+void ManagementClient::call(const char* method, GVariant* parameters, Callback callback, bool asks, GUnixFDList* fds) {
 	std::string problem;
 	if (!connect(problem)) {
 		g_variant_unref(g_variant_ref_sink(parameters));
@@ -158,9 +163,9 @@ void ManagementClient::call(const char* method, GVariant* parameters, Callback c
 	}
 
 	auto* pending = new Pending{std::move(callback), asks}; // NOLINT(cppcoreguidelines-owning-memory)
-	g_dbus_connection_call(
+	g_dbus_connection_call_with_unix_fd_list(
 		connection_, howdy::paths::MANAGEMENT_BUS, howdy::paths::MANAGEMENT_PATH, howdy::paths::MANAGEMENT_INTERFACE, method, parameters, nullptr,
-		G_DBUS_CALL_FLAGS_NONE, TIMEOUT_MSEC, nullptr, on_reply, pending);
+		G_DBUS_CALL_FLAGS_NONE, TIMEOUT_MSEC, fds, nullptr, on_reply, pending);
 }
 
 void ManagementClient::list(const std::string& user, Callback callback) {
@@ -189,7 +194,31 @@ void ManagementClient::has_secret(const std::string& user, Callback callback) {
 }
 
 void ManagementClient::set_secret(const std::string& user, const std::string& secret, Callback callback) {
-	call("SetSecret", g_variant_new("(ss)", user.c_str(), secret.c_str()), std::move(callback));
+	// The pipe refers to the memory it is made from until the daemon has read it, the field can be
+	// changed or gone by then. So it is made from a copy that is kept for the answer.
+	auto kept = std::make_shared<howdy::LockedPage>();
+	const std::size_t length = secret.size();
+	int fd = -1;
+	if (kept->data() == nullptr || length >= howdy::LockedPage::SIZE) {
+		errno = kept->data() == nullptr ? ENOMEM : EMSGSIZE;
+	} else {
+		std::memcpy(kept->data(), secret.data(), length);
+		fd = howdy::secret_pipe(kept->data(), length);
+	}
+	if (fd < 0) {
+		report_failure(std::move(callback), std::string("Failed to hand over the password: ") + g_strerror(errno));
+		return;
+	}
+	// The list closes the descriptor, "h" is its place in the list
+	GUnixFDList* fds = g_unix_fd_list_new_from_array(&fd, 1);
+	call(
+		"SetSecret", g_variant_new("(sh)", user.c_str(), 0),
+		[kept, callback = std::move(callback)](const ManagementResult& result) mutable {
+			kept.reset();
+			callback(result);
+		},
+		false, fds);
+	g_object_unref(fds);
 }
 
 void ManagementClient::remove_secret(const std::string& user, Callback callback) {

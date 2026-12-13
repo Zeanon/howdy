@@ -61,7 +61,7 @@ class ManagementClient {
   private:
 	// false if there is no connection to the system bus, `problem` says why
 	bool connect(std::string& problem);
-	void call(const char* method, GVariant* parameters, Callback callback, bool asks = false);
+	void call(const char* method, GVariant* parameters, Callback callback, bool asks = false, GUnixFDList* fds = nullptr);
 
 	GDBusConnection* connection_ = nullptr;
 };

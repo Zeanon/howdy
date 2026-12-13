@@ -86,8 +86,11 @@ def handler(msg):
 
 	secret_file = models_file + ".secret"
 	if msg.member == "SetSecret":
-		with open(secret_file, "w") as data:
-			data.write(msg.body[1])
+		# The password comes through a pipe
+		end = msg.unix_fds[msg.body[1]]
+		with open(secret_file, "wb") as data:
+			data.write(os.read(end, 4096))
+		os.close(end)
 		return Message.new_method_return(msg, "b", [True])
 	if msg.member == "HasSecret":
 		return Message.new_method_return(msg, "b", [os.path.exists(secret_file)])
@@ -135,7 +138,7 @@ def handler(msg):
 
 
 async def main():
-	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+	bus = await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
 	bus.add_message_handler(handler)
 	await bus.request_name("org.boltgolt.howdy.management")
 	await asyncio.get_running_loop().create_future()

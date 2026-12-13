@@ -1,6 +1,7 @@
 #include "service.hh"
 
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -9,9 +10,13 @@
 #include <string_view>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <systemd/sd-daemon.h>
+#include <unistd.h>
 
 #include "caller.hh"
+#include "credentials.hh"
 #include "keyring_secret.hh"
 #include "paths.hh"
 #include "polkit.hh"
@@ -42,7 +47,7 @@ constexpr std::array<Method, 9> METHODS{{
 	{"Rename", "xsxs", paths::MANAGEMENT_RENAME_ERROR, "Failed to rename face model"},
 	{"Clear", "", paths::MANAGEMENT_CLEAR_ERROR, "Failed to clear face models"},
 	{"Compare", "sad", paths::MANAGEMENT_COMPARE_ERROR, "Failed to compare the face"},
-	{"SetSecret", "s", paths::MANAGEMENT_ADD_ERROR, "Failed to store the keyring password"},
+	{"SetSecret", "h", paths::MANAGEMENT_ADD_ERROR, "Failed to store the keyring password"},
 	{"HasSecret", "", paths::MANAGEMENT_LIST_ERROR, "Failed to look for the keyring password"},
 	{"RemoveSecret", "", paths::MANAGEMENT_REMOVE_ERROR, "Failed to remove the keyring password"},
 }};
@@ -79,6 +84,39 @@ void read_encoding(sd_bus_message* message, std::vector<double>& encoding) {
 	}
 }
 
+// The password of a SetSecret call, wiped at the end
+struct Secret {
+	std::string text;
+
+	~Secret() {
+		explicit_bzero(text.data(), text.size());
+	}
+};
+
+// Reads what the caller has put into its pipe. The daemon must not wait for a caller, so only what
+// is there is taken: splice does not wait with this flag, whatever the caller does with its end
+void read_secret(int fd, std::string& secret) {
+	struct stat status{};
+	if (fstat(fd, &status) != 0 || !S_ISFIFO(status.st_mode)) {
+		throw std::runtime_error("The password has to come through a pipe");
+	}
+	std::array<int, 2> own{};
+	if (pipe2(own.data(), O_CLOEXEC) != 0) {
+		throw std::runtime_error(std::string("Failed to create a pipe: ") + std::strerror(errno));
+	}
+	// One byte more than the longest password, so that a longer one is refused and not cut off
+	const ssize_t moved = splice(fd, nullptr, own[1], nullptr, MAX_KEYRING_SECRET + 1, SPLICE_F_NONBLOCK);
+	close(own[1]);
+
+	secret.resize(MAX_KEYRING_SECRET + 1);
+	const ssize_t count = moved < 0 ? -1 : read(own[0], secret.data(), secret.size());
+	close(own[0]);
+	if (count < 0) {
+		throw std::runtime_error("Failed to read the password");
+	}
+	secret.resize(static_cast<std::size_t>(count));
+}
+
 void reply_error(sd_bus_message* message, const char* name, const std::string& text) {
 	sd_bus_error error = SD_BUS_ERROR_NULL;
 	sd_bus_error_set(&error, name, text.c_str());
@@ -96,6 +134,8 @@ struct ManagementService::Request {
 	std::string username;
 	// Model (Add), metric (Compare), unused for the others
 	std::string argument;
+	// SetSecret: the pipe with the password, it belongs to the message
+	int secret_fd = -1;
 	// Remove, Rename: the model, and the label and time the caller saw it with: the model is only
 	// changed if it still has them (the ids move up when a model is removed)
 	std::int64_t model_id = 0;
@@ -105,11 +145,6 @@ struct ManagementService::Request {
 	std::vector<double> encoding;
 	// Rename: the new label
 	std::string label;
-
-	// argument can be the password of the wallet, also after a failure or without an authorization
-	~Request() {
-		explicit_bzero(argument.data(), argument.size());
-	}
 };
 
 ManagementService::ManagementService(sd_bus* bus, sd_event* event, ModelStore store) : bus_(bus), event_(event), store_(std::move(store)) {
@@ -154,16 +189,12 @@ int ManagementService::handle(sd_bus_message* message) {
 	++pending_;
 	sd_event_source_set_enabled(idle_timer_, SD_EVENT_OFF);
 
-	auto request = std::make_unique<Request>(Request{this, message, method, "", "", 0, "", 0, {}, ""});
+	auto request = std::make_unique<Request>(Request{this, message, method, "", "", -1, 0, "", 0, {}, ""});
 	try {
 		if (with_user) {
 			const char* user = nullptr;
 			check(sd_bus_message_read(message, "s", &user), "Failed to read the user");
 			request->username = user;
-		}
-		if (method->name == "SetSecret") {
-			// The buffers of the message are wiped when it is freed
-			check(sd_bus_message_sensitive(message), "Failed to protect the password");
 		}
 		if (method->name == "Remove" || method->name == "Rename") {
 			check(sd_bus_message_read(message, "x", &request->model_id), "Failed to read the id of the model");
@@ -171,6 +202,9 @@ int ManagementService::handle(sd_bus_message* message) {
 			check(sd_bus_message_read(message, "s", &expected), "Failed to read the label of the model");
 			request->expected_label = expected;
 			check(sd_bus_message_read(message, "x", &request->expected_time), "Failed to read the time of the model");
+		} else if (method->name == "SetSecret") {
+			// Read after the authorization
+			check(sd_bus_message_read(message, "h", &request->secret_fd), "Failed to read the pipe of the password");
 		} else if (!method->arguments.empty()) {
 			const char* argument = nullptr;
 			check(sd_bus_message_read(message, "s", &argument), "Failed to read the argument");
@@ -298,7 +332,9 @@ void ManagementService::execute(const Request& request) {
 				request.message, "bds", match.has_value() ? 1 : 0, match.has_value() ? match->value : 0.0, match.has_value() ? match->label.c_str() : ""),
 			"Failed to send the reply");
 	} else if (name == "SetSecret") {
-		store_keyring_secret(paths::USER_MODELS_DIR, request.username, request.argument);
+		Secret secret;
+		read_secret(request.secret_fd, secret.text);
+		store_keyring_secret(paths::USER_MODELS_DIR, request.username, secret.text);
 		check(sd_bus_reply_method_return(request.message, "b", 1), "Failed to send the reply");
 	} else if (name == "HasSecret") {
 		check(
