@@ -51,6 +51,9 @@ USER_NAME="$(id -un)"
 start_bus
 start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_management.py" "$FAKE_MODELS" "$FAKE_MODE_FILE" "$FAKE_DAEMON_LOG"
 wait_for_name org.boltgolt.howdy.management
+echo allow > "$T/polkit-mode"
+start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_polkit.py" "$T/polkit-mode" "$T/polkit.log"
+wait_for_name org.freedesktop.PolicyKit1
 
 # The window does everything itself. A program called howdy in the PATH that
 # logs its calls shows that no subprocess is started for it.
@@ -107,9 +110,15 @@ run() {
 echo "--- main window"
 rm -f "$FAKE_MODELS" "$FAKE_MODE_FILE"
 : > "$FAKE_DAEMON_LOG"
+: > "$T/polkit.log"
 run "$T/gui_test" main-window
 calls="$(cat "$FAKE_LOG")"
 daemon_calls="$(cat "$FAKE_DAEMON_LOG")"
+read -r kind asked action flags < "$T/polkit.log"
+expect "polkit is asked by the window itself" "$kind $action $flags" "system-bus-name org.boltgolt.howdy.Management 1"
+listed="$(awk '$2 == "List" { print $1; exit }' <<< "$daemon_calls")"
+expect "for the connection the daemon is called over" "$([ -n "$asked" ] && [ "$asked" = "$listed" ] && echo yes || echo "'$asked' and '$listed'")" yes
+
 expect_contains "there is no window before the check" "$output" "window shown before the check: no"
 expect_contains "the window appears when it is allowed" "$output" "window shown after the check: yes"
 expect_contains "starts without models" "$output" "models: 0"
@@ -170,6 +179,15 @@ expect_contains "closing the dialog ends the add" "$output" "add finished: yes"
 expect_contains "no model is added" "$output" "models: 0"
 expect_contains "the window is usable afterwards" "$output" "busy afterwards: no"
 expect_missing "closing the dialog is not an error" "$output" "error:"
+
+echo "--- main window, polkit says no"
+echo deny > "$T/polkit-mode"
+: > "$FAKE_DAEMON_LOG"
+run "$T/gui_test" main-window-denied
+expect_contains "the refusal ends the program" "$output" "fatal: Authorization failed: Polkit authorization denied"
+expect_contains "without a window" "$output" "denied at the start: done: yes, window shown: no"
+expect_missing "and without asking the daemon" "$(cat "$FAKE_DAEMON_LOG")" "$USER_NAME"
+echo allow > "$T/polkit-mode"
 
 if [ -n "${CAMERA:-}" ]; then
 	echo "--- video tab, real camera"

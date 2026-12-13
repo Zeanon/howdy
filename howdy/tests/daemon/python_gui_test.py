@@ -1,6 +1,7 @@
 # The keyring tab of the Python window and the keyring step of its setup wizard, without the daemon:
 # the calls to the management daemon are replaced and the dialogs are answered from here.
 # Usage: python_gui_test.py <howdy-gtk/src> <work directory>   (needs a display and PyGObject)
+import asyncio
 import os
 import shutil
 import sys
@@ -35,6 +36,7 @@ modules = {}
 for name in (
 	"howdy",
 	"howdy.cli",
+	"howdy.cli.auth",
 	"howdy.cli.keyring",
 	"howdy.config_file",
 	"howdy.caller",
@@ -42,6 +44,14 @@ for name in (
 ):
 	modules[name] = types.ModuleType(name)
 modules["howdy.cli.keyring"].run_for_gui = run_for_gui
+asked_on = []
+
+
+async def check_authorization(bus=None):
+	asked_on.append(bus.unique_name)
+
+
+modules["howdy.cli.auth"].check_authorization = check_authorization
 modules["howdy.cli"].keyring = modules["howdy.cli.keyring"]
 modules["howdy.config_file"].read_config = lambda *a, **k: {}
 modules["howdy.caller"].session_user = lambda: "tester"
@@ -56,7 +66,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk as gtk  # noqa: E402
 
-from howdy_gtk import onboarding, tab_keyring  # noqa: E402
+from howdy_gtk import authorize as authorize_module, onboarding, tab_keyring  # noqa: E402
 
 failures = 0
 
@@ -78,6 +88,25 @@ def builder(name):
 	result.add_from_file(os.path.join(glade_dir, name))
 	return result
 
+
+# --- the start of the window, on the private test bus
+class RecordingBus(authorize_module.MessageBus):
+	sent = []
+
+	def send(self, message):
+		self.sent.append(message)
+		return super().send(message)
+
+
+authorize_module.MessageBus = RecordingBus
+asyncio.run(authorize_module.authorize())
+started = [m for m in RecordingBus.sent if m.member == "StartServiceByName"]
+check(
+	"start: the management daemon is started",
+	[(m.destination, m.signature, m.body) for m in started],
+	[("org.freedesktop.DBus", "su", ["org.boltgolt.howdy.management", 0])],
+)
+check("start: polkit is asked on a connection", len(asked_on), 1)
 
 # --- the tab of the window
 main = builder("main.glade")

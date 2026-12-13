@@ -24,6 +24,7 @@ if not build_gtk_cpp
 
 	sources = files(
 		'src/__main__.py',
+		'src/authorize.py',
 		'src/i18n.py',
 		'src/onboarding.py',
 		'src/paths_factory.py',

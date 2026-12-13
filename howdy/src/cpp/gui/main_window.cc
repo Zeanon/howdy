@@ -614,20 +614,34 @@ void MainWindow::remove_keyring_secret(std::function<void()> done) {
 }
 
 void MainWindow::start(std::function<void()> done) {
-	// Listing the models needs the same permission as everything else here
-	reload_models(
-		[this, done = std::move(done)] {
-			if (authorized_ && listed_ && models_.empty() && on_no_models_) {
-				on_no_models_();
-			} else if (authorized_ && window_ != nullptr) {
-				gtk_widget_show_all(window_);
-				reload_keyring_status();
-			}
+	// polkit is asked first, so the password prompt does not wait for the daemon to start
+	const auto alive = alive_;
+	client_.authorize([this, alive, done = std::move(done)](const ManagementResult& result) {
+		if (!*alive) {
+			return;
+		}
+		if (result.not_authorized) {
+			on_fatal_("Authorization failed: " + result.error);
 			if (done) {
 				done();
 			}
-		},
-		true);
+			return;
+		}
+		// Listing the models needs the same permission as everything else here
+		reload_models(
+			[this, done] {
+				if (authorized_ && listed_ && models_.empty() && on_no_models_) {
+					on_no_models_();
+				} else if (authorized_ && window_ != nullptr) {
+					gtk_widget_show_all(window_);
+					reload_keyring_status();
+				}
+				if (done) {
+					done();
+				}
+			},
+			true);
+	});
 }
 
 std::string MainWindow::session_user_name() {

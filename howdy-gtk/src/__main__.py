@@ -10,9 +10,9 @@ import subprocess
 
 from .i18n import S
 from . import paths_factory
+from .authorize import authorize
 
 from howdy.cli import list  # type: ignore
-from howdy.cli.auth import check_authorization  # type: ignore
 from howdy.caller import session_user  # type: ignore
 from collections import namedtuple
 from dbus_next import BusType  # type: ignore
@@ -225,7 +225,7 @@ class MainWindow(gtk.Window):
 
 
 try:
-	asyncio.run(check_authorization())
+	asyncio.run(authorize())
 except Exception as exc:
 	print(f"Authorization failed: {exc}")
 	sys.exit(1)

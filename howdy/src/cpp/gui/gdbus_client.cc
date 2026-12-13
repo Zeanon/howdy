@@ -59,6 +59,46 @@ void on_reply(GObject* source, GAsyncResult* async_result, gpointer data) {
 	pending->callback(result);
 }
 
+// Gives the callback the failure from the main loop, like the answer of a call
+void report_failure(ManagementClient::Callback callback, const std::string& problem) {
+	auto* failed = new std::pair<ManagementClient::Callback, std::string>(std::move(callback), problem); // NOLINT(cppcoreguidelines-owning-memory)
+	g_idle_add(
+		+[](gpointer data) -> gboolean {
+			const std::unique_ptr<std::pair<ManagementClient::Callback, std::string>> failed(static_cast<std::pair<ManagementClient::Callback, std::string>*>(data));
+			ManagementResult result;
+			result.error = failed->second;
+			failed->first(result);
+			return G_SOURCE_REMOVE;
+		},
+		failed);
+}
+
+// The reply of polkit to CheckAuthorization
+void on_authorization(GObject* source, GAsyncResult* async_result, gpointer data) {
+	const std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
+
+	ManagementResult result;
+	GError* error = nullptr;
+	GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), async_result, &error);
+
+	if (reply != nullptr) {
+		gboolean authorized = FALSE;
+		gboolean challenge = FALSE;
+		g_variant_get(reply, "((bba{ss}))", &authorized, &challenge, nullptr);
+		result.ok = authorized != FALSE;
+		result.not_authorized = authorized == FALSE;
+		if (result.not_authorized) {
+			result.error = challenge != FALSE ? "Polkit authorization denied (authentication required)" : "Polkit authorization denied";
+		}
+		g_variant_unref(reply);
+	} else {
+		result.error = error->message;
+		g_clear_error(&error);
+	}
+
+	pending->callback(result);
+}
+
 } // namespace
 
 ManagementClient::~ManagementClient() {
@@ -67,27 +107,54 @@ ManagementClient::~ManagementClient() {
 	}
 }
 
-void ManagementClient::call(const char* method, GVariant* parameters, Callback callback, bool asks) {
+bool ManagementClient::connect(std::string& problem) {
 	if (connection_ == nullptr) {
 		GError* error = nullptr;
 		connection_ = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &error);
 		if (connection_ == nullptr) {
-			g_variant_unref(g_variant_ref_sink(parameters));
-
-			auto* failed = new std::pair<Callback, std::string>(
-				std::move(callback), error != nullptr ? error->message : "No connection to the system bus"); // NOLINT(cppcoreguidelines-owning-memory)
+			problem = error != nullptr ? error->message : "No connection to the system bus";
 			g_clear_error(&error);
-			g_idle_add(
-				+[](gpointer data) -> gboolean {
-					const std::unique_ptr<std::pair<Callback, std::string>> failed(static_cast<std::pair<Callback, std::string>*>(data));
-					ManagementResult result;
-					result.error = failed->second;
-					failed->first(result);
-					return G_SOURCE_REMOVE;
-				},
-				failed);
-			return;
+			return false;
 		}
+	}
+	return true;
+}
+
+void ManagementClient::authorize(Callback callback) {
+	std::string problem;
+	if (!connect(problem)) {
+		// The first call to the daemon reports it
+		report_failure(std::move(callback), problem);
+		return;
+	}
+
+	// The daemon is started while the user types the password, its answer is not needed
+	g_dbus_connection_call(
+		connection_, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "StartServiceByName",
+		g_variant_new("(su)", howdy::paths::MANAGEMENT_BUS, 0U), nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+
+	// The subject is the connection the daemon is called over, the action has the name of its interface
+	GVariantBuilder subject;
+	g_variant_builder_init(&subject, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&subject, "{sv}", "name", g_variant_new_string(g_dbus_connection_get_unique_name(connection_)));
+	GVariantBuilder details;
+	g_variant_builder_init(&details, G_VARIANT_TYPE("a{ss}"));
+	constexpr guint32 ALLOW_USER_INTERACTION = 1;
+
+	auto* pending = new Pending{std::move(callback)}; // NOLINT(cppcoreguidelines-owning-memory)
+	g_dbus_connection_call(
+		connection_, "org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority",
+		"CheckAuthorization",
+		g_variant_new("((sa{sv})sa{ss}us)", "system-bus-name", &subject, howdy::paths::MANAGEMENT_INTERFACE, &details, ALLOW_USER_INTERACTION, ""),
+		G_VARIANT_TYPE("((bba{ss}))"), G_DBUS_CALL_FLAGS_NONE, TIMEOUT_MSEC, nullptr, on_authorization, pending);
+}
+
+void ManagementClient::call(const char* method, GVariant* parameters, Callback callback, bool asks) {
+	std::string problem;
+	if (!connect(problem)) {
+		g_variant_unref(g_variant_ref_sink(parameters));
+		report_failure(std::move(callback), problem);
+		return;
 	}
 
 	auto* pending = new Pending{std::move(callback), asks}; // NOLINT(cppcoreguidelines-owning-memory)

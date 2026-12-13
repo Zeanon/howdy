@@ -107,6 +107,18 @@ void print_models(const gtkui::MainWindow& window) {
 	}
 }
 
+// Only the start, polkit says no. Nothing else is asked for, so the daemon log shows what the window does itself
+int test_main_window_denied() {
+	gtkui::MainWindow window(std::string(howdy::paths::GTK_DATA_DIR) + "/main.glade");
+	window.set_fatal_handler([](const std::string& message) { std::cout << "fatal: " << message << "\n"; });
+	bool done = false;
+	window.start([&] { done = true; });
+	wait_for([&] { return done; }, 10s);
+	std::cout << "denied at the start: done: " << (done ? "yes" : "no")
+			  << ", window shown: " << (gtk_widget_get_visible(window.window()) != FALSE ? "yes" : "no") << "\n";
+	return 0;
+}
+
 int test_main_window() {
 	const std::string glade = std::string(howdy::paths::GTK_DATA_DIR) + "/main.glade";
 	gtkui::MainWindow window(glade);
@@ -484,6 +496,9 @@ int main(int argc, char** argv) {
 	try {
 		if (argc > 1 && std::strcmp(argv[1], "main-window") == 0) {
 			return test_main_window();
+		}
+		if (argc > 1 && std::strcmp(argv[1], "main-window-denied") == 0) {
+			return test_main_window_denied();
 		}
 		if (argc > 1 && std::strcmp(argv[1], "main-window-add-cancel") == 0) {
 			return test_main_window_add_cancel();

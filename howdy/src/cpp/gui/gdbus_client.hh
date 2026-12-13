@@ -39,6 +39,12 @@ class ManagementClient {
 	ManagementClient(ManagementClient&&) = delete;
 	ManagementClient& operator=(ManagementClient&&) = delete;
 
+	// Asks polkit for the permission the daemon asks for, and starts the daemon meanwhile. Its start
+	// takes a while (the key of the models is unsealed by the TPM), so the password prompt does not wait
+	// for it. polkit keeps the answer for this process. not_authorized: polkit said no. Anything else that
+	// goes wrong is not ok, then the daemon is left to ask.
+	void authorize(Callback callback);
+
 	// The callbacks run in the main loop. The daemon may wait for the user to
 	// enter a password, so the calls have a long timeout.
 	void list(const std::string& user, Callback callback);
@@ -53,6 +59,8 @@ class ManagementClient {
 	void remove_secret(const std::string& user, Callback callback);
 
   private:
+	// false if there is no connection to the system bus, `problem` says why
+	bool connect(std::string& problem);
 	void call(const char* method, GVariant* parameters, Callback callback, bool asks = false);
 
 	GDBusConnection* connection_ = nullptr;
