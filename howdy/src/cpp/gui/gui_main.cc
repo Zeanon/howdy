@@ -5,6 +5,7 @@
 #include <iostream>
 #include <memory>
 
+#include <sys/prctl.h>
 #include <unistd.h>
 
 #include <gtk/gtk.h>
@@ -48,6 +49,10 @@ gboolean close_when_asked(gpointer data) {
 } // namespace
 
 int run_gui(bool force_onboarding, bool (*stop_requested)()) {
+	// The password of the wallet passes through the windows: no core dump holds it, and no other program
+	// of the user can read the memory
+	prctl(PR_SET_DUMPABLE, 0);
+
 	// The position of the dialogs needs X11, XWayland is fine
 	setenv("GDK_BACKEND", "x11", 1);
 	if (gtk_init_check(nullptr, nullptr) == FALSE) {

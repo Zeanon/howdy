@@ -319,6 +319,17 @@ code=0
 xvfb-run -a timeout 4 "$T/howdy" gui > "$T/app.log" 2>&1 || code=$?
 expect_contains "howdy gui starts the main window when there are models" "$(cat "$FAKE_DAEMON_LOG")" " List "
 expect "it keeps running" "$code" 124
+# Of a process that can not be read the files in /proc belong to root
+: > "$FAKE_DAEMON_LOG"
+xvfb-run -a timeout 8 "$T/howdy" gui > "$T/app.log" 2>&1 &
+started=$!
+for _ in $(seq 60); do
+	grep -q " List " "$FAKE_DAEMON_LOG" && break
+	sleep 0.1
+done
+pid="$(pgrep -f "^$T/howdy gui$" | head -1)"
+expect "no other program can read the memory of the window" "$(stat -c %u "/proc/${pid:-self}/environ" 2> /dev/null)" 0
+wait "$started" || true
 : > "$FAKE_DAEMON_LOG"
 code=0
 xvfb-run -a timeout 4 "$T/howdy-gtk" > "$T/app.log" 2>&1 || code=$?

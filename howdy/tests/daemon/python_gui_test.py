@@ -90,6 +90,11 @@ def builder(name):
 
 
 # --- the start of the window, on the private test bus
+# Of a process that can not be read the files in /proc belong to root
+authorize_module.protect_memory()
+check("start: the memory is closed to other programs", os.stat("/proc/self/environ").st_uid, 0)
+
+
 class RecordingBus(authorize_module.MessageBus):
 	sent = []
 

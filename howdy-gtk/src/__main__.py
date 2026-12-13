@@ -10,7 +10,7 @@ import subprocess
 
 from .i18n import S
 from . import paths_factory
-from .authorize import authorize
+from .authorize import authorize, protect_memory
 
 from howdy.cli import list  # type: ignore
 from howdy.caller import session_user  # type: ignore
@@ -223,6 +223,8 @@ class MainWindow(gtk.Window):
 		gtk.main_quit()
 		sys.exit(0)
 
+
+protect_memory()
 
 try:
 	asyncio.run(authorize())
