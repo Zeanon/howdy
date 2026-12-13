@@ -2623,9 +2623,8 @@ class FfmpegStream:
 		self.output_options = kwargs
 		return self
 
-	def run_async(self, **kwargs):
-		pipe = subprocess.PIPE
-		return subprocess.Popen(["ffmpeg"], stdout=pipe, stderr=pipe)
+	def compile(self):
+		return ["ffmpeg"]
 
 
 # Neither is pyv4l2, both programs are stand-ins
@@ -2738,6 +2737,16 @@ check("no size set: the one of the camera", filled(0, 0), (640, 480))
 check("only the width: the shape is kept", filled(320, 0), (320, 240))
 check("only the height: the shape is kept", filled(0, 240), (320, 240))
 check("both set: as they are", filled(100, 100), (100, 100))
+os.environ["PATH"] = os.path.join(WORK_DIR, "nothing-installed")
+for name, call in (("probe", reader().probe), ("record", lambda: reader(2).record(1))):
+	try:
+		call()
+		said = "no error"
+	except FileNotFoundError as exc:
+		said = exc.filename
+	check(f"{name}: a missing ffmpeg is named", said, "ffmpeg")
+os.environ["PATH"] = original_path
+
 # Both passwords at once at a terminal, as the autotype of a password manager types them
 TYPED = """
 import sys
@@ -2831,6 +2840,65 @@ for number in (signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
 		(True, True, False),
 	)
 
+# A reader that hangs in a program, and is then ended without a chance to clean up
+READING = """
+import sys
+sys.path.insert(0, sys.argv[1])
+
+
+class Stream:
+	def input(self, *args, **kwargs):
+		return self
+
+	output = input
+
+	def compile(self):
+		return ["ffmpeg"]
+
+
+sys.modules["ffmpeg"] = Stream()
+from howdy.recorders import ffmpeg_reader
+
+reader = ffmpeg_reader.ffmpeg_reader("/dev/null", "v4l2")
+reader.width = reader.height = 2
+{"probe": reader.probe, "record": lambda: reader.record(1),
+	"ffprobe": lambda: ffmpeg_reader.ffprobe_size("/dev/null")}[sys.argv[2]]()
+"""
+
+
+def outlives_its_reader(path):
+	pid_file = os.path.join(WORK_DIR, "stand-in.pid")
+	if os.path.exists(pid_file):
+		os.remove(pid_file)
+	stand_in(f'echo $$ > "{pid_file}"; exec sleep 30')
+	child = subprocess.Popen(
+		[sys.executable, "-c", READING, os.path.join(WORK_DIR, "pyhowdy"), path]
+	)
+	for _ in range(100):
+		if os.path.exists(pid_file) and open(pid_file).read().endswith("\n"):
+			break
+		time.sleep(0.1)
+	if not os.path.exists(pid_file):
+		child.kill()
+		child.wait()
+		return "not started"
+	program = int(open(pid_file).read())
+	child.kill()
+	child.wait()
+	time.sleep(0.5)
+	try:
+		# A zombie nobody has collected yet has ended as well
+		with open(f"/proc/{program}/stat") as handle:
+			running = handle.read().rsplit(")", 1)[1].split()[0] != "Z"
+	except FileNotFoundError:
+		running = False
+	if running:
+		os.kill(program, signal.SIGKILL)
+	return running
+
+
+for path in ("probe", "record", "ffprobe"):
+	check(f"{path}: its program ends with the reader", outlives_its_reader(path), False)
 os.environ["PATH"] = original_path
 
 print("--- the cache directory of OpenVINO")

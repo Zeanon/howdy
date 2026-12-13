@@ -1,9 +1,12 @@
 # Class that simulates the functionality of opencv so howdy can use ffmpeg seamlessly
 
 # Import required modules
+import os
 import re
 import sys
+import errno
 import numpy
+import shutil
 
 from subprocess import Popen, PIPE, TimeoutExpired
 from cv2 import CAP_PROP_FRAME_WIDTH
@@ -19,6 +22,16 @@ except ImportError:
 	print(S("Missing ffmpeg module, please run:"))
 	print(" pip3 install ffmpeg-python\n")
 	sys.exit(CompareResult.Abort)
+
+
+def start(args):
+	"""Run a program with pipes for its output. It is ended together with this process: a signal
+	that ends it (a camera that hangs) would else leave the program behind, waiting for that camera.
+	Through setpriv: a preexec_fn can hang while threads run, as they do during an enrollment"""
+	# setpriv always starts, a program that is missing is to be named all the same
+	if shutil.which(args[0]) is None:
+		raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), args[0])
+	return Popen(["setpriv", "--pdeathsig", "KILL", *args], stdout=PIPE, stderr=PIPE)
 
 
 # How long ffmpeg may take: a camera that delivers nothing would hold the daemon for good
@@ -52,7 +65,7 @@ def ffprobe_size(device_path):
 		"csv=p=0:s=x",
 		device_path,
 	]
-	out, _ = communicate(Popen(args, stdout=PIPE, stderr=PIPE))
+	out, _ = communicate(start(args))
 	size = re.search(r"(\d+)x(\d+)", out.decode("utf-8"))
 	return size.groups() if size else ("", "")
 
@@ -98,7 +111,7 @@ class ffmpeg_reader:
 			"-i",
 			self.device_path,
 		]
-		process = Popen(args, stdout=PIPE, stderr=PIPE)
+		process = start(args)
 		out, err = communicate(process)
 		return_code = process.poll()
 
@@ -146,7 +159,7 @@ class ffmpeg_reader:
 		self.num_frames_read = 0
 
 		# Record a predetermined amount of frames from the camera
-		process = (
+		process = start(
 			ffmpeg.input(self.device_path, format=self.device_format)
 			.output(
 				"pipe:",
@@ -158,7 +171,7 @@ class ffmpeg_reader:
 				# The frames are cut by this size
 				vf=f"scale={int(self.width)}:{int(self.height)}",
 			)
-			.run_async(pipe_stdout=True, pipe_stderr=True)
+			.compile()
 		)
 		stream, err = communicate(process)
 		if process.returncode != 0:

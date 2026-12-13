@@ -13,6 +13,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -120,12 +121,19 @@ ProcessResult run_process(const std::vector<std::string>& args) {
 	}
 	argv.push_back(nullptr);
 
+	const pid_t parent = getpid();
 	const pid_t pid = fork();
 	if (pid < 0) {
 		throw NoDeviceException(std::string("fork failed: ") + std::strerror(errno));
 	}
 
 	if (pid == 0) {
+		// Ended together with Howdy: a signal that ends it (SIGALRM, if a camera hangs) would else leave
+		// the program behind, waiting for that camera
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != parent) {
+			_exit(127);
+		}
 		const int devnull = open("/dev/null", O_RDONLY);
 		if (devnull >= 0) {
 			dup2(devnull, STDIN_FILENO);

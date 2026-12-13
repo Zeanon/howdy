@@ -667,6 +667,10 @@ if [ "$HAS_XVFB" = 1 ]; then
 	kill "$watchdog" 2> /dev/null || true
 	expect "SIGTERM ends it all the same, by SIGALRM" "$code" 142
 	expect "soon" "$([ $((SECONDS - started)) -le 10 ] && echo yes || echo "$((SECONDS - started)) s")" yes
+	sleep 1
+	expect "and ends the ffmpeg that waits for the camera with it" "$(pgrep -cf -- "-i $T/hanging.mp4")" 0
+	# Not left behind if that fails. It takes SIGTERM without acting on it while it waits
+	pkill -KILL -f -- "-i $T/hanging.mp4" || true
 	write_config "$T/single.mp4"
 	run xvfb-run -a "$TEST_DIR/dialog_check.sh" cancel "$T/enroll_test"
 	expect_contains "the enrollment reports the cancellation" "$output" "exit code: 1"
