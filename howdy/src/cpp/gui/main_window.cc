@@ -332,8 +332,17 @@ void MainWindow::set_busy(bool busy) {
 	}
 }
 
+bool MainWindow::refuse_root() {
+	if (user_ != "root") {
+		return false;
+	}
+	error(S("Error while adding model:"), howdy::root_refusal());
+	return true;
+}
+
 void MainWindow::ask_for_model_name() {
-	if (busy_) {
+	// Said before anything is asked
+	if (busy_ || refuse_root()) {
 		return;
 	}
 
@@ -476,6 +485,11 @@ void MainWindow::ask_for_keyring_secret() {
 	if (busy_) {
 		return;
 	}
+	// The command line stores none for root either. One that is there can still be deleted
+	if (user_ == "root") {
+		error(S("Error while storing the password"), S("Howdy stores no keyring password for root. Log in as your own user and open the window there"));
+		return;
+	}
 
 	// Asked anew, the command line may have stored one meanwhile
 	set_busy(true);
@@ -614,10 +628,18 @@ void MainWindow::remove_keyring_secret(std::function<void()> done) {
 	});
 }
 
-void MainWindow::start(std::function<void()> done) {
+void MainWindow::tell_root() {
+	GtkWidget* dialog =
+		gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", howdy::root_refusal());
+	gtk_window_set_title(GTK_WINDOW(dialog), "Howdy");
+	gtk_dialog_run(GTK_DIALOG(dialog));
+	gtk_widget_destroy(dialog);
+}
+
+void MainWindow::start(std::function<void()> done, bool wizard_asked) {
 	// polkit is asked first, so the password prompt does not wait for the daemon to start
 	const auto alive = alive_;
-	client_.authorize([this, alive, done = std::move(done)](const ManagementResult& result) {
+	client_.authorize([this, alive, done = std::move(done), wizard_asked](const ManagementResult& result) {
 		if (!*alive) {
 			return;
 		}
@@ -630,12 +652,18 @@ void MainWindow::start(std::function<void()> done) {
 		}
 		// Listing the models needs the same permission as everything else here
 		reload_models(
-			[this, done] {
-				if (authorized_ && listed_ && models_.empty() && on_no_models_) {
+			[this, done, wizard_asked] {
+				const bool without_models = authorized_ && listed_ && models_.empty();
+				// Not the onboarding for root, which gets no model: its scan could never be passed
+				if (without_models && on_no_models_ && user_ != "root") {
 					on_no_models_();
 				} else if (authorized_ && window_ != nullptr) {
 					gtk_widget_show_all(window_);
 					reload_keyring_status();
+					// Why there is no onboarding, which was due or asked for
+					if (user_ == "root" && (without_models || wizard_asked)) {
+						tell_root();
+					}
 				}
 				if (done) {
 					done();
@@ -701,6 +729,13 @@ void MainWindow::reload_models(std::function<void()> done, bool denied_is_fatal)
 }
 
 void MainWindow::add_model(const std::string& name, std::function<void()> done) {
+	if (refuse_root()) {
+		if (done) {
+			done();
+		}
+		return;
+	}
+
 	// The face is captured and the model saved from here: the dialog that guides
 	// the user belongs to this window, and the model is saved over the connection
 	// that is kept open, so polkit asks for a password once for a while.

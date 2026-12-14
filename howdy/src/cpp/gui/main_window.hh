@@ -77,7 +77,7 @@ class MainWindow {
 	// Check that the user may manage the models and show the window if so.
 	// Until then there is no window, polkit may ask for a password first. If it
 	// is denied the window never appears, see set_fatal_handler().
-	void start(std::function<void()> done = {});
+	void start(std::function<void()> done = {}, bool wizard_asked = false);
 
 	[[nodiscard]] bool authorized() const {
 		return authorized_;
@@ -130,6 +130,10 @@ class MainWindow {
 	void set_busy(bool busy);
 	[[nodiscard]] std::string next_model_name() const;
 	static std::string session_user_name();
+	// Says why and returns true if the window acts for root
+	bool refuse_root();
+	// Why root gets no onboarding
+	void tell_root();
 	void error(const std::string& title, const std::string& detail);
 
 	GtkBuilder* builder_ = nullptr;

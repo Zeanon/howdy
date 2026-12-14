@@ -83,6 +83,17 @@ def confirm_replacing(parent):
 
 
 def on_keyring_set(self, button):
+	# The command line stores none for root either. One that is there can still be deleted
+	if self.active_user == "root":
+		show_error(
+			self,
+			S("Error while storing the password"),
+			S(
+				"Howdy stores no keyring password for root. Log in as your own user and open the window there"
+			),
+		)
+		return
+
 	# Asked anew, the command line may have stored one meanwhile
 	try:
 		stored = keyring_call(self, "status")

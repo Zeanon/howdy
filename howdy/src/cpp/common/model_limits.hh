@@ -49,6 +49,11 @@ inline bool many_models(std::size_t count) {
 	return count > MANY_MODELS;
 }
 
+// Why the windows add no model for root, as the command line refuses it
+inline const char* root_refusal() {
+	return S("Howdy adds no face model for root. Log in as your own user and open the window there");
+}
+
 // What the warning says
 inline const char* many_models_warning() {
 	return S("Each additional model slows down the face recognition engine slightly");

@@ -21,6 +21,7 @@ from ..model_limits import (  # type: ignore
 	label_refusal,
 	many_models,
 	many_models_warning,
+	root_refusal,
 )
 from .. import enroll_helper  # type: ignore
 from .. import paths_factory  # type: ignore
@@ -211,6 +212,10 @@ async def _run(dialog=None, cancelled=None):
 				task.cancel()
 				raise enroll_helper.EnrollCancelled()
 		return task.result()
+
+	# As the command line refuses it
+	if builtins.howdy_args.gui and builtins.howdy_args.user == "root":
+		exit(root_refusal())
 
 	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
 	try:

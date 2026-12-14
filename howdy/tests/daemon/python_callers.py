@@ -3221,6 +3221,27 @@ for name, member, cancel, want in (
 		[mock.call(False)] * want[1],
 	)
 
+asked = []
+
+
+async def asked_polkit(**kwargs):
+	asked.append(True)
+
+
+add.check_authorization = asked_polkit
+builtins.howdy_args.user = "root"
+sent.clear()
+try:
+	asyncio.run(add._run(cancelled=threading.Event()))
+	result = "saved"
+except Exception as exc:
+	result = str(exc).startswith("Howdy adds no face model for root")
+check(
+	"howdy add in a window as root: refused before polkit is asked",
+	(result, asked, sent),
+	(True, [], []),
+)
+builtins.howdy_args.user = "someone"
 builtins.howdy_args.gui = False
 for owner, attribute, value in originals:
 	setattr(owner, attribute, value)

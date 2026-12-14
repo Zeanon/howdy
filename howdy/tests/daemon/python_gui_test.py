@@ -70,6 +70,7 @@ modules["howdy.cli.list"].run = lambda gui: models
 modules["howdy.cli"].list = modules["howdy.cli.list"]
 modules["howdy.model_limits"].many_models = lambda count: False
 modules["howdy.model_limits"].many_models_warning = lambda: "many"
+modules["howdy.model_limits"].root_refusal = lambda: "no model for root"
 modules["howdy.config_file"].read_config = lambda *a, **k: {}
 modules["howdy.caller"].session_user = lambda: "tester"
 modules["howdy.config_file"].get_optional_int = lambda *a, **k: None
@@ -245,6 +246,17 @@ check(
 	["Error while storing the password"],
 )
 fail_with.clear()
+
+window.active_user = "root"
+calls.clear()
+before = len(shown)
+tab_keyring.on_keyring_set(window, None)
+check(
+	"no keyring password is taken for root",
+	(calls, shown[before:]),
+	([], ["Error while storing the password"]),
+)
+window.active_user = "tester"
 
 # --- the step of the setup wizard
 wizard = builder("onboarding.glade")
@@ -427,6 +439,15 @@ cancelled.set()
 tab_models.execute_add(tab, gtk.Dialog(), "laptop", cancelled)
 check("models tab, cancelled before the scan: it does not start", ran, [])
 
+# Root is told before it is asked for a name
+tab.active_user = "root"
+before = len(shown)
+tab_models.on_model_add(tab, None)
+check(
+	"models tab as root: refused at once",
+	shown[before:],
+	["Error while adding model:"],
+)
 tab.window.destroy()
 
 # --- the start of the whole window, with the wizard and the main loop replaced
@@ -450,18 +471,24 @@ def main_loop():
 
 gtk.main = main_loop
 gtk.main_quit = lambda: None
-for name, have, want in (
-	("with a model", [["0", "now", "laptop", "1"]], ["window", True]),
-	("without one", [], ["wizard"]),
+answers["response"] = gtk.ResponseType.CLOSE
+for name, user, have, argv, want in (
+	("with a model", "tester", [["0", "now", "laptop", "1"]], [], (["window", True], [])),
+	("without one", "tester", [], [], (["wizard"], [])),
+	("root without one", "root", [], [], (["window", True], ["Howdy"])),
+	("root, the wizard forced", "root", [], ["--force-onboarding"], (["window", True], ["Howdy"])),
 ):
 	started.clear()
 	models[:] = have
-	sys.argv[1:] = []
+	modules["howdy.caller"].session_user = lambda user=user: user
+	sys.argv[1:] = argv
+	before = len(shown)
 	try:
 		runpy.run_module("howdy_gtk.__main__", run_name="howdy_gtk_window")
 	except SystemExit:
 		pass
-	check(f"start, {name}", started, want)
+	messages = ["Howdy" for text in shown[before:] if text == "no model for root"]
+	check(f"start, {name}", (started, messages), want)
 
 print("all checks passed" if failures == 0 else f"{failures} checks failed")
 sys.exit(1 if failures else 0)

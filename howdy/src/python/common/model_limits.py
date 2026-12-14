@@ -43,6 +43,13 @@ def many_models(count):
 	return count > MANY_MODELS
 
 
+def root_refusal():
+	"""Why the windows add no model for root"""
+	return S(
+		"Howdy adds no face model for root. Log in as your own user and open the window there"
+	)
+
+
 def many_models_warning():
 	"""What the warning says"""
 	return S("Each additional model slows down the face recognition engine slightly")

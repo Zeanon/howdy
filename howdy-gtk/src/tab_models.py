@@ -11,7 +11,11 @@ os.environ["GDK_BACKEND"] = "x11"
 from .i18n import S
 from howdy import enroll_helper  # type: ignore
 from howdy.cli import add  # type: ignore
-from howdy.model_limits import many_models, many_models_warning  # type: ignore
+from howdy.model_limits import (  # type: ignore
+	many_models,
+	many_models_warning,
+	root_refusal,
+)
 from collections import namedtuple
 
 Args = namedtuple("args", ["y", "gui", "plain", "user", "arguments"])
@@ -37,6 +41,11 @@ def on_error(subtext, error, parent):
 
 
 def on_model_add(self, button):
+	# Said before anything is asked
+	if self.active_user == "root":
+		on_error(S("Error while adding model:"), root_refusal(), self.window)
+		return
+
 	# Open question dialog
 	dialog = gtk.MessageDialog(
 		parent=self.window,

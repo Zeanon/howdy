@@ -13,6 +13,7 @@
 #include "main_window.hh"
 #include "onboarding.hh"
 #include "paths.hh"
+#include "process.hh"
 
 namespace gtkui {
 
@@ -72,7 +73,8 @@ int run_gui(bool force_onboarding, bool (*stop_requested)()) {
 	try {
 		const std::string onboarding_glade = (data_dir / "onboarding.glade").string();
 
-		if (force_onboarding) {
+		// Root gets the window, which says why it has no models
+		if (force_onboarding && session_user() != "root") {
 			Onboarding onboarding(onboarding_glade);
 			gtk_main();
 			return onboarding.failed() ? 1 : 0;
@@ -90,8 +92,9 @@ int run_gui(bool force_onboarding, bool (*stop_requested)()) {
 				gtk_main_quit();
 			}
 		});
-		// The window appears when polkit has allowed to manage the models
-		window.start();
+		// The window appears when polkit has allowed to manage the models. Only root gets here with a
+		// forced onboarding (everybody else has it above), the window then says why there is none
+		window.start({}, force_onboarding);
 		gtk_main();
 		if (onboarding != nullptr) {
 			return onboarding->failed() ? 1 : 0;

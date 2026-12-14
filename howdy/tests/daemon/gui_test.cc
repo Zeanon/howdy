@@ -18,10 +18,12 @@
 #include <iostream>
 #include <string>
 
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <gtk/gtk.h>
 
+#include "gui.hh"
 #include "main_window.hh"
 #include "onboarding.hh"
 #include "paths.hh"
@@ -105,6 +107,81 @@ void print_models(const gtkui::MainWindow& window) {
 	for (const auto& model : window.models()) {
 		std::cout << "model: " << model.id << "|" << model.created << "|" << model.label << "\n";
 	}
+}
+
+// session_user() asks geteuid() whether SUDO_USER counts. Only this program is told that it is
+// root, the daemons and the bus are others
+bool fake_root = false;
+
+} // namespace
+
+extern "C" uid_t geteuid() noexcept {
+	return fake_root ? 0 : static_cast<uid_t>(syscall(SYS_geteuid));
+}
+
+namespace {
+
+// The widget of the window that has this name in the glade file
+GtkWidget* find_widget(GtkWidget* widget, const char* name) {
+	if (GTK_IS_BUILDABLE(widget) && g_strcmp0(gtk_buildable_get_name(GTK_BUILDABLE(widget)), name) == 0) {
+		return widget;
+	}
+	GtkWidget* found = nullptr;
+	if (GTK_IS_CONTAINER(widget)) {
+		GList* children = gtk_container_get_children(GTK_CONTAINER(widget));
+		for (GList* item = children; item != nullptr && found == nullptr; item = item->next) {
+			found = find_widget(GTK_WIDGET(item->data), name);
+		}
+		g_list_free(children);
+	}
+	return found;
+}
+
+std::string told_root;
+
+// `howdy gui --force-onboarding` of somebody who has logged in as root: the window, not the onboarding
+int test_gui_root_forced() {
+	setenv("SUDO_USER", "root", 1);
+	fake_root = true;
+	answer_dialog("Howdy", GTK_RESPONSE_CLOSE, told_root);
+	// Closed when the dialog has been answered, or when there is none
+	static const auto deadline = std::chrono::steady_clock::now() + 30s;
+	const int code = gtkui::run_gui(true, [] { return !told_root.empty() || std::chrono::steady_clock::now() > deadline; });
+	std::cout << "told: " << told_root << "\n";
+	std::cout << "gui ended: " << code << "\n";
+	return 0;
+}
+
+// The window of somebody who has logged in as root, without models
+int test_main_window_root() {
+	setenv("SUDO_USER", "root", 1);
+	fake_root = true;
+	gtkui::MainWindow window(std::string(howdy::paths::GTK_DATA_DIR) + "/main.glade");
+	fake_root = false;
+	window.set_error_handler([](const std::string& title, const std::string& detail) { std::cout << "error: " << title << " | " << detail << "\n"; });
+	window.set_fatal_handler([](const std::string& message) { std::cout << "fatal: " << message << "\n"; });
+	window.set_no_models_handler([] { std::cout << "onboarding started\n"; });
+
+	std::string told;
+	answer_dialog("Howdy", GTK_RESPONSE_CLOSE, told);
+	bool done = false;
+	window.start([&] { done = true; });
+	wait_for([&] { return done; }, 10s);
+	std::cout << "window shown: " << (gtk_widget_get_visible(window.window()) != FALSE ? "yes" : "no") << "\n";
+	std::cout << "told: " << told << "\n";
+
+	std::cout << "step: add button\n";
+	gtk_button_clicked(GTK_BUTTON(find_widget(window.window(), "addbutton")));
+
+	std::cout << "step: keyring button\n";
+	gtk_button_clicked(GTK_BUTTON(gtk_builder_get_object(window.builder(), "keyringsetbutton")));
+
+	std::cout << "step: add\n";
+	done = false;
+	window.add_model("Root face", [&] { done = true; });
+	wait_for([&] { return done; }, 10s);
+	std::cout << "add ended: " << (done ? "yes" : "no") << "\n";
+	return 0;
 }
 
 // Only the start, polkit says no. Nothing else is asked for, so the daemon log shows what the window does itself
@@ -520,6 +597,12 @@ int main(int argc, char** argv) {
 		}
 		if (argc > 1 && std::strcmp(argv[1], "main-window-denied") == 0) {
 			return test_main_window_denied();
+		}
+		if (argc > 1 && std::strcmp(argv[1], "main-window-root") == 0) {
+			return test_main_window_root();
+		}
+		if (argc > 1 && std::strcmp(argv[1], "gui-root-forced") == 0) {
+			return test_gui_root_forced();
 		}
 		if (argc > 1 && std::strcmp(argv[1], "main-window-add-cancel") == 0) {
 			return test_main_window_add_cancel();

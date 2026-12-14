@@ -180,6 +180,30 @@ expect_contains "no model is added" "$output" "models: 0"
 expect_contains "the window is usable afterwards" "$output" "busy afterwards: no"
 expect_missing "closing the dialog is not an error" "$output" "error:"
 
+echo "--- main window, logged in as root"
+rm -f "$FAKE_MODELS"
+: > "$FAKE_DAEMON_LOG"
+run "$T/gui_test" main-window-root
+expect_contains "the window is shown" "$output" "window shown: yes"
+expect_missing "without the onboarding" "$output" "onboarding started"
+expect_contains "and it is said why" "$output" "told: Howdy adds no face model for root"
+expect_contains "the add button is refused before a name is asked" "$output" "step: add button
+error: Error while adding model: | Howdy adds no face model for root"
+expect_contains "no keyring password is taken" "$output" "step: keyring button
+error: Error while storing the password | Howdy stores no keyring password for root"
+expect_contains "adding is refused" "$output" "step: add
+error: Error while adding model: | Howdy adds no face model for root"
+expect_contains "the add has ended" "$output" "add ended: yes"
+expect_missing "nothing is saved" "$(cat "$FAKE_DAEMON_LOG")" " Add "
+expect_missing "no password is sent" "$(cat "$FAKE_DAEMON_LOG")" "SetSecret"
+
+echo "--- the onboarding is forced, logged in as root with a model"
+echo '[{"id": 0, "time": 0, "label": "Old", "data": [[0.5]]}]' > "$FAKE_MODELS"
+run "$T/gui_test" gui-root-forced
+expect_contains "it is said why there is none" "$output" "told: Howdy adds no face model for root"
+expect_contains "and the program ends with the window" "$output" "gui ended: 0"
+rm -f "$FAKE_MODELS"
+
 echo "--- main window, polkit says no"
 echo deny > "$T/polkit-mode"
 : > "$FAKE_DAEMON_LOG"

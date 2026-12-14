@@ -14,6 +14,7 @@ from .authorize import authorize, protect_memory
 
 from howdy.cli import list  # type: ignore
 from howdy.caller import session_user  # type: ignore
+from howdy.model_limits import root_refusal  # type: ignore
 from collections import namedtuple
 from dbus_next import BusType  # type: ignore
 from dbus_next.aio import MessageBus  # type: ignore
@@ -267,11 +268,23 @@ async def has_models():
 
 # If no models have been created yet or when it is forced, start the onboarding
 if "--force-onboarding" in sys.argv or not asyncio.run(has_models()):
-	from . import onboarding
+	# Not for root, which gets no model: the scan of the onboarding could never be passed. It is
+	# told why, and gets the window
+	if session_user() == "root":
+		message = gtk.MessageDialog(
+			message_type=gtk.MessageType.INFO,
+			buttons=gtk.ButtonsType.CLOSE,
+			text=root_refusal(),
+		)
+		message.set_title("Howdy")
+		message.run()
+		message.destroy()
+	else:
+		from . import onboarding
 
-	onboarding.OnboardingWindow()
+		onboarding.OnboardingWindow()
 
-	sys.exit(0)
+		sys.exit(0)
 
 # Class is split so it isn't too long, import split functions
 from . import tab_models
