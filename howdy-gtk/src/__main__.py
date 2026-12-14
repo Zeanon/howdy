@@ -212,8 +212,14 @@ class MainWindow(gtk.Window):
 				return True
 			command = ["sudo", "-u", user, *command]
 
-		# Not waited for, the window stays usable
-		subprocess.Popen(command)
+		# Not waited for, the window stays usable. The browser does not get the thread limits that
+		# add.py sets for the window
+		environment = {
+			name: value
+			for name, value in os.environ.items()
+			if name not in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "GOTO_NUM_THREADS")
+		}
+		subprocess.Popen(command, env=environment)
 		return True
 
 	def exit(self, widget=None, context=None):

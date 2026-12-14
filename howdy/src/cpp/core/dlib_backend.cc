@@ -9,6 +9,9 @@
 #include "face_backend.hh"
 
 #include <filesystem>
+#include <initializer_list>
+
+#include <dlfcn.h>
 
 #include <dlib/dnn.h>
 #include <dlib/image_processing.h>
@@ -66,6 +69,21 @@ constexpr const char* RECOGNITION_MODEL = "dlib_face_recognition_resnet_model_v1
 
 constexpr int UPSAMPLE = 1;
 
+// Singlethreaded BLAS, dlib's matmuls can livelock when raced against other threads. libblas.so.3 can be
+// OpenBLAS (Debian switches to it when it is installed), and OpenBLAS and OpenMP read their environment
+// before main(), so they are told here. The functions are only there if the libraries are loaded. The limit
+// of OpenMP counts for the calling thread only, so this is called wherever dlib computes
+void limit_blas_threads() {
+	using SetThreads = void (*)(int);
+	static const auto openblas = reinterpret_cast<SetThreads>(dlsym(RTLD_DEFAULT, "openblas_set_num_threads"));
+	static const auto openmp = reinterpret_cast<SetThreads>(dlsym(RTLD_DEFAULT, "omp_set_num_threads"));
+	for (const auto set_threads : {openblas, openmp}) {
+		if (set_threads != nullptr) {
+			set_threads(1);
+		}
+	}
+}
+
 std::string model_path(const char* name, const char* description) {
 	auto path = std::filesystem::path(paths::DLIB_DATA_DIR) / name;
 	if (!std::filesystem::is_regular_file(path)) {
@@ -106,6 +124,8 @@ dlib::matrix<dlib::rgb_pixel> to_dlib_rgb_as_is(const cv::Mat& frame) {
 class DlibBackend final : public FaceBackend {
   public:
 	explicit DlibBackend(bool use_cnn) : use_cnn_(use_cnn) {
+		limit_blas_threads();
+
 		if (use_cnn_) {
 			const auto path = model_path(CNN_DETECTOR_MODEL, "Face-Detector");
 			dlib::deserialize(path) >> cnn_detector_;
@@ -118,6 +138,7 @@ class DlibBackend final : public FaceBackend {
 	}
 
 	std::vector<dlib::rectangle> detect(const cv::Mat& gray_frame) override {
+		limit_blas_threads();
 		last_shape_.reset();
 		return use_cnn_ ? detect_cnn(gray_frame) : detect_hog(gray_frame);
 	}
@@ -133,6 +154,7 @@ class DlibBackend final : public FaceBackend {
 	}
 
 	std::optional<Encoding> encode(const cv::Mat& frame, const dlib::rectangle& face) override {
+		limit_blas_threads();
 		// face_recognition_model_v1.compute_face_descriptor(img, shape, num_jitters=1)
 		const auto& shape = shape_for(frame, face);
 

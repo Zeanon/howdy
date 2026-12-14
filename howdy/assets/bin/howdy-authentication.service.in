@@ -11,6 +11,12 @@ Type=dbus
 BusName=@authentication_bus@
 ExecStart=@authentication_exec@
 
+# Singlethreaded BLAS, dlib's matmuls can livelock when raced against other threads. Read when the
+# libraries are loaded, so they are set here and not by the daemon
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=GOTO_NUM_THREADS=1
+
 User=root
 Group=root
 
