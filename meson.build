@@ -52,6 +52,8 @@ usermodelsdir = get_option('user_models_dir') != '' ? get_option('user_models_di
 modelskeyfile = get_option('models_key_file')
 logpath = get_option('log_path')
 installdir = get_option('install_dir') != '' ? get_option('install_dir') : join_paths(get_option('prefix'), get_option('libdir'), 'Howdy')
+# Where the programs find the OpenVINO libraries once they are installed (links to those of the wheel)
+openvinoruntimedir = get_option('openvino_runtime_dir') != '' ? get_option('openvino_runtime_dir') : installdir / 'OpenVINO'
 pythonpath = get_option('python_path') != '' ? get_option('python_path') : join_paths(installdir, '.venv/bin/python3')
 
 config_path = join_paths(confdir, 'config.ini')
@@ -75,6 +77,7 @@ paths_dict = {
 	'dlib_data_dir': dlibdatadir,
 	'openvino_data_dir': openvinodatadir,
 	'openvino_cache_dir': openvinocachedir,
+	'openvino_runtime_dir': openvinoruntimedir,
 	'user_models_dir': usermodelsdir,
 	'models_key_file': modelskeyfile,
 	'log_path': logpath,

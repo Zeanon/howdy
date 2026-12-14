@@ -12,6 +12,9 @@ openvino_data_dir = PurePath("@openvino_data_dir@")
 # Define the absolute path to the OpenVINO cache directory
 openvino_cache_dir = PurePath("@openvino_cache_dir@")
 
+# The links to the OpenVINO libraries, and to the driver of the NPU if the build links it
+openvino_runtime_dir = PurePath("@openvino_runtime_dir@")
+
 # Define the absolute path to the Howdy user models directory
 user_models_dir = PurePath("@user_models_dir@")
 

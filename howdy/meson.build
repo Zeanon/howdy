@@ -306,8 +306,7 @@ endif
 # The face recognition, used by the authentication daemon and the cli
 native_rpath = ''
 install_native_rpath = ''
-# Where the programs find the OpenVINO libraries once they are installed (links to those of the wheel)
-openvino_runtime_dir = get_option('openvino_runtime_dir') != '' ? get_option('openvino_runtime_dir') : installdir / 'OpenVINO'
+openvino_runtime_dir = paths_dict.get('openvino_runtime_dir')
 npu_driver_dir = get_option('npu_driver_dir')
 # Whether the links of the driver of the NPU are made, the service override then has the lines for it
 npu_in_runtime_dir = false

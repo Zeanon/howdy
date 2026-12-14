@@ -88,6 +88,12 @@ def _get_core(user=None):
 				os.makedirs(os.path.join(cache_dir, name), mode=0o700, exist_ok=True)
 				os.environ.setdefault(variable, os.path.join(cache_dir, name))
 
+			# The loader of Level Zero finds the driver of the NPU that the build links only if it is
+			# named. The services have the name from their override, the command line does not
+			npu_driver = paths_factory.npu_driver_path()
+			if os.path.exists(npu_driver):
+				os.environ.setdefault("ZE_ENABLE_ALT_DRIVERS", npu_driver)
+
 			from openvino import Core
 
 			_core = Core()

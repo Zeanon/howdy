@@ -50,6 +50,7 @@ configure() {
 		-e "s|@models_key_file@||g" \
 		-e "s|@credentials_socket@|$T/credentials.sock|g" \
 		-e "s|@openvino_cache_dir@|$T/cache|g" \
+		-e "s|@openvino_runtime_dir@|$T/openvino|g" \
 		-e "s|@dlib_data_dir@|$DLIB_DATA_DIR|g" \
 		-e "s|@openvino_data_dir@|$OPENVINO_DATA_DIR|g" \
 		-e "s|@log_path@|$T/log|g" \

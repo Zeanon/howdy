@@ -61,6 +61,13 @@ ov::Core& core() {
 			setenv(variable, (cache_dir / name).c_str(), 0);
 		}
 
+		// The loader of Level Zero finds the driver of the NPU that the build links only if it is named.
+		// The services have the name from their override, the command line does not
+		const auto npu_driver = std::filesystem::path(paths::OPENVINO_RUNTIME_DIR) / "libze_intel_npu.so";
+		if (std::filesystem::exists(npu_driver, ec)) {
+			setenv("ZE_ENABLE_ALT_DRIVERS", npu_driver.c_str(), 0);
+		}
+
 		instance = new ov::Core(); // NOLINT(cppcoreguidelines-owning-memory): lives until reset_openvino_core() or the end of the process
 		instance->set_property(ov::cache_dir(cache_dir.string()));
 	}

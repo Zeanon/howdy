@@ -2967,15 +2967,43 @@ from howdy import openvino_face  # noqa: E402
 cache = os.path.join(WORK_DIR, "ov-home", "openvino")
 shutil.rmtree(os.path.dirname(cache), ignore_errors=True)
 openvino_face._cache_dir = lambda: cache
+os.environ.pop("ZE_ENABLE_ALT_DRIVERS", None)
+# The paths of the sources are not filled in, so the driver would be written into the source tree
+real_npu_driver_path = paths_factory.npu_driver_path
+linked_driver = os.path.join(WORK_DIR, "ov-home", "npu", "libze_intel_npu.so")
+paths_factory.npu_driver_path = lambda: linked_driver
 previous_umask = os.umask(0o022)
 openvino_face._get_core()
 os.umask(previous_umask)
+check(
+	"no driver of the NPU linked: none is named",
+	os.environ.get("ZE_ENABLE_ALT_DRIVERS"),
+	None,
+)
 for name in ("", "cl_cache", "intel_ocl"):
 	check(
 		f"only for its owner: openvino/{name}",
 		oct(os.stat(os.path.join(cache, name)).st_mode & 0o777),
 		oct(0o700),
 	)
+npu_driver = paths_factory.npu_driver_path()
+os.makedirs(os.path.dirname(npu_driver), exist_ok=True)
+open(npu_driver, "w").close()
+for before, expected in ((None, npu_driver), ("other.so", "other.so")):
+	os.environ.pop("ZE_ENABLE_ALT_DRIVERS", None)
+	if before:
+		os.environ["ZE_ENABLE_ALT_DRIVERS"] = before
+	openvino_face.reset_core()
+	openvino_face._get_core()
+	check(
+		f"the linked driver of the NPU is named, {before!r} was set",
+		os.environ.get("ZE_ENABLE_ALT_DRIVERS"),
+		expected,
+	)
+os.remove(npu_driver)
+paths_factory.npu_driver_path = real_npu_driver_path
+os.environ.pop("ZE_ENABLE_ALT_DRIVERS", None)
+openvino_face.reset_core()
 del sys.modules["openvino"], sys.modules["dlib"]
 if original_dlib is not None:
 	sys.modules["dlib"] = original_dlib

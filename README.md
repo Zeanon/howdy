@@ -171,7 +171,7 @@ The NPU needs the user space driver of Intel (`linux-npu-driver`): the compiler 
 meson configure build -Dnpu_driver_dir=/snap/intel-npu-driver/current/usr/lib/x86_64-linux-gnu
 ```
 
-The loader of Level Zero does not find the driver through the links, it has to be named: with the driver linked, the service override of the setup step (see [Give the daemons camera access](#3-give-the-daemons-camera-access)) has the two lines for the NPU switched on, `DeviceAllow=/dev/accel/accel0 rw` and `Environment=ZE_ENABLE_ALT_DRIVERS=<install_dir>/OpenVINO/libze_intel_npu.so`. Without the driver they are comments. Then set `openvino_device = NPU`. If the compiler says "Unsupported platform", the NPU was not found (the lines are missing in the service) or the compiler is too old for it.
+The loader of Level Zero does not find the driver through the links, it has to be named: Howdy does that itself when it loads OpenVINO, unless `ZE_ENABLE_ALT_DRIVERS` is set already. With the driver linked, the service override of the setup step (see [Give the daemons camera access](#3-give-the-daemons-camera-access)) has the two lines for the NPU switched on, `DeviceAllow=/dev/accel/accel0 rw` and `Environment=ZE_ENABLE_ALT_DRIVERS=<install_dir>/OpenVINO/libze_intel_npu.so`. Without the driver they are comments. Then set `openvino_device = NPU`. If the compiler says "Unsupported platform", the NPU was not found (the driver is not linked, or the service has no access to the device) or the compiler is too old for it.
 
 Use `-Dopenvino=disabled` to build without it, or `-Dopenvino=enabled` to fail if it can't be found.
 

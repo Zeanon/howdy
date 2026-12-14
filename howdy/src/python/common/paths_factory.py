@@ -20,6 +20,11 @@ def openvino_cache_dir_path() -> str:
 	return str(paths.openvino_cache_dir)
 
 
+def npu_driver_path() -> str:
+	"""The driver of the NPU, there only if the build links it"""
+	return str(paths.openvino_runtime_dir / "libze_intel_npu.so")
+
+
 def shape_predictor_5_face_landmarks_path() -> str:
 	return str(paths.dlib_data_dir / models[0])
 
