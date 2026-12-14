@@ -11,6 +11,7 @@ import subprocess
 from .i18n import S
 from . import paths_factory
 from .authorize import authorize, protect_memory
+from .served import run_served
 
 from howdy.cli import list  # type: ignore
 from howdy.caller import session_user  # type: ignore
@@ -185,7 +186,7 @@ class MainWindow(gtk.Window):
 			y=True, gui=True, plain=True, user=self.active_user, arguments=[]
 		)
 
-		user_models = list.run(gui=True)
+		user_models = run_served(self.window, lambda: list.run(gui=True))
 
 		# Add the models to the datamodel
 		for model in user_models:
@@ -225,12 +226,15 @@ class MainWindow(gtk.Window):
 
 	def exit(self, widget=None, context=None):
 		"""Cleanly exit"""
-		# Not while the window is locked for a scan: the model it saves would be lost
-		if not self.window.get_sensitive():
+		# Not while the window is locked for a scan: the model it saves would be lost. A wait for
+		# the daemon (served.py) locks it too, closing is fine then
+		if not self.window.get_sensitive() and not getattr(self.window, "waiting", False):
 			return True
 		self.release()
 
-		gtk.main_quit()
+		# Closed while the models are loaded at the start: no loop runs yet that could be ended
+		if gtk.main_level() > 0:
+			gtk.main_quit()
 		sys.exit(0)
 
 

@@ -15,8 +15,8 @@ from . import paths_factory
 from howdy import enroll_helper  # type: ignore
 from howdy.config_file import read_config  # type: ignore
 from howdy.caller import session_user  # type: ignore
-from howdy.cli import add, keyring  # type: ignore
-from .tab_keyring import confirm_replacing
+from howdy.cli import add  # type: ignore
+from .tab_keyring import confirm_replacing, wait_for_keyring
 from collections import namedtuple
 
 from gi.repository import Gtk as gtk
@@ -568,10 +568,11 @@ class OnboardingWindow(gtk.Window):
 					user=session_user(),
 					arguments=[],
 				)
-				if keyring.run_for_gui("status") and not confirm_replacing(self.window):
+				stored = wait_for_keyring(self.window, "status")
+				if stored and not confirm_replacing(self.window):
 					result.set_text(S("The stored password was not replaced"))
 					return
-				keyring.run_for_gui("set", password)
+				wait_for_keyring(self.window, "set", password)
 				result.set_text(S("The password is stored"))
 				# Not kept in the window
 				self.builder.get_object("keyringentry").set_text("")
@@ -601,8 +602,9 @@ class OnboardingWindow(gtk.Window):
 
 	def exit(self, widget=None, context=None):
 		"""Cleanly exit"""
-		# Not while the window is locked for a scan: the model it saves would be lost
-		if not self.window.get_sensitive():
+		# Not while the window is locked for a scan: the model it saves would be lost. A wait for
+		# the daemon (served.py) locks it too, closing is fine then
+		if not self.window.get_sensitive() and not getattr(self.window, "waiting", False):
 			return True
 		gtk.main_quit()
 		sys.exit(0)

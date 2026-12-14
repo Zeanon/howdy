@@ -4,6 +4,7 @@ import builtins
 from gi.repository import Gtk as gtk
 
 from .i18n import S
+from .served import run_served
 from howdy.cli import keyring  # type: ignore
 from collections import namedtuple
 
@@ -15,7 +16,12 @@ def keyring_call(self, action, password=None):
 	builtins.howdy_args = Args(
 		y=True, gui=True, plain=True, user=self.active_user, arguments=[]
 	)
-	return keyring.run_for_gui(action, password)
+	return wait_for_keyring(self.window, action, password)
+
+
+def wait_for_keyring(window, action, password=None):
+	"""keyring.run_for_gui() while the window is served"""
+	return run_served(window, lambda: keyring.run_for_gui(action, password))
 
 
 def show_error(self, subtext, error):

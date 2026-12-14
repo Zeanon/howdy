@@ -9,6 +9,7 @@ os.environ["GDK_BACKEND"] = "x11"
 
 
 from .i18n import S
+from .served import run_served
 from howdy import enroll_helper  # type: ignore
 from howdy.cli import add  # type: ignore
 from howdy.model_limits import (  # type: ignore
@@ -228,7 +229,10 @@ def on_model_delete(self, button):
 			try:
 				from howdy.cli import remove  # type: ignore
 
-				remove.run(expected_label=name, expected_time=seconds)
+				run_served(
+					self.window,
+					lambda: remove.run(expected_label=name, expected_time=seconds),
+				)
 			except Exception as exc:
 				on_error(S("Error while deleting model"), str(exc), self.window)
 			finally:
@@ -293,7 +297,10 @@ def on_model_rename(self, widget=None):
 	try:
 		from howdy.cli import rename  # type: ignore
 
-		rename.run(expected_label=current, expected_time=seconds)
+		run_served(
+			self.window,
+			lambda: rename.run(expected_label=current, expected_time=seconds),
+		)
 	except Exception as exc:  # noqa: BLE001
 		on_error(S("Error while renaming model"), str(exc), self.window)
 	finally:

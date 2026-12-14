@@ -2,6 +2,7 @@
 # the calls to the management daemon are replaced and the dialogs are answered from here.
 # Usage: python_gui_test.py <howdy-gtk/src> <work directory>   (needs a display and PyGObject)
 import asyncio
+import importlib.util
 import os
 import shutil
 import sys
@@ -25,7 +26,18 @@ calls = []
 fail_with = []
 
 
+# Set for a call that lasts until the window has been served, as one that waits for polkit
+probe = []
+served = []
+
+
 def run_for_gui(action, password=None):
+	if probe:
+		(window, action), done = probe.pop(), threading.Event()
+		GLib.idle_add(
+			lambda: (served.append(window.get_sensitive()), action(), done.set()) and False
+		)
+		served.append(done.wait(5))
 	calls.append((action, password))
 	if fail_with and action != "status":
 		raise RuntimeError(fail_with[0])
@@ -78,11 +90,21 @@ modules["howdy"].enroll_helper = modules["howdy.enroll_helper"]
 modules["howdy.enroll_helper"].EnrollCancelled = type(
 	"EnrollCancelled", (Exception,), {}
 )
+# What keeps the window answering is the real one
+spec = importlib.util.spec_from_file_location(
+	"real_enroll_helper",
+	os.path.join(SOURCE_DIR, "..", "..", "howdy", "src", "python", "enroll", "enroll_helper.py"),
+)
+real_enroll_helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(real_enroll_helper)
+modules["howdy.enroll_helper"].run_cancellable = real_enroll_helper.run_cancellable
+modules["howdy.enroll_helper"].pump_gtk = real_enroll_helper.pump_gtk
 sys.modules.update(modules)
 
 import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
+from gi.repository import GLib  # noqa: E402
 from gi.repository import Gtk as gtk  # noqa: E402
 
 from howdy_gtk import authorize as authorize_module, onboarding, tab_keyring  # noqa: E402
@@ -139,7 +161,7 @@ for widget in ("keyringsetbutton", "keyringremovebutton", "keyringstatus"):
 
 
 class Window:
-	window = None
+	window = gtk.Window()
 	active_user = "tester"
 	keyringstatus = main.get_object("keyringstatus")
 	keyringremovebutton = main.get_object("keyringremovebutton")
@@ -189,6 +211,23 @@ check(
 	"A keyring password is stored for tester",
 )
 check("and can be deleted", window.keyringremovebutton.get_sensitive(), True)
+
+probe.append((window.window, lambda: None))
+tab_keyring.load_keyring_status(window)
+check(
+	"the window is served and locked while the daemon is asked",
+	(served, window.window.get_sensitive()),
+	([False, True], True),
+)
+
+# Closing the window meanwhile ends the program, a daemon that hangs does not keep it open
+quits = []
+real_exit, real_quit = sys.exit, gtk.main_quit
+sys.exit, gtk.main_quit = quits.append, lambda: None
+probe.append((window.window, lambda: onboarding.OnboardingWindow.exit(window)))
+tab_keyring.load_keyring_status(window)
+sys.exit, gtk.main_quit = real_exit, real_quit
+check("closing is possible while the daemon is asked", quits, [0])
 
 calls.clear()
 answers["texts"] = ("", "")
@@ -271,7 +310,7 @@ for widget in [f"slide{i}" for i in range(9)] + [
 
 class Wizard:
 	builder = wizard
-	window = None
+	window = gtk.Window()
 
 	on_keyring_store = onboarding.OnboardingWindow.on_keyring_store
 
@@ -297,7 +336,14 @@ check(
 	"The passwords are not the same, nothing was stored",
 )
 type_into("keyringrepeat", "correct horse")
+served.clear()
+probe.append((step.window, lambda: None))
 step.on_keyring_store(None)
+check(
+	"wizard: served and locked while the daemon is asked",
+	(served, step.window.get_sensitive()),
+	([False, True], True),
+)
 check(
 	"wizard: stored",
 	(result(), [c for c in calls if c[0] == "set"]),
@@ -460,6 +506,9 @@ started = []
 onboarding.OnboardingWindow = lambda: started.append("wizard")
 
 
+closed_without_loop = []
+
+
 def main_loop():
 	window = sys._getframe(1).f_locals["self"]
 	started.append("window")
@@ -467,6 +516,14 @@ def main_loop():
 	window.window.set_sensitive(False)
 	started.append(window.exit())
 	window.window.set_sensitive(True)
+	# No loop of GTK runs here, as while the models are loaded at the start
+	quits, real_quit = [], gtk.main_quit
+	gtk.main_quit = lambda: quits.append(True)
+	try:
+		window.exit()
+	except SystemExit:
+		closed_without_loop.append(quits)
+	gtk.main_quit = real_quit
 
 
 gtk.main = main_loop
@@ -489,6 +546,8 @@ for name, user, have, argv, want in (
 		pass
 	messages = ["Howdy" for text in shown[before:] if text == "no model for root"]
 	check(f"start, {name}", (started, messages), want)
+
+check("closed before the loop runs: it ends, nothing to quit", closed_without_loop[:1], [[]])
 
 print("all checks passed" if failures == 0 else f"{failures} checks failed")
 sys.exit(1 if failures else 0)

@@ -28,6 +28,7 @@ if not build_gtk_cpp
 		'src/i18n.py',
 		'src/onboarding.py',
 		'src/paths_factory.py',
+		'src/served.py',
 		'src/tab_keyring.py',
 		'src/tab_models.py',
 		'src/tab_video.py',
