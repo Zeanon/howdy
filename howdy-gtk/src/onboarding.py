@@ -70,7 +70,7 @@ class OnboardingWindow(gtk.Window):
 		self.builder = gtk.Builder()
 		self.builder.add_from_file(paths_factory.onboarding_wireframe_path())
 		self.builder.connect_signals(self)
-		# Set by Cancel while a model is recorded, None without a scan
+		# Set by Cancel while a model is recorded
 		self.cancelled = None
 		# The delay before the scan starts
 		self.start_add = None
@@ -488,7 +488,13 @@ class OnboardingWindow(gtk.Window):
 		)
 
 		try:
-			add.run(self.dialog, self.cancelled)
+			# add.py serves the window while it waits: no other button may be used meanwhile.
+			# Unlocked again before the next slide, a locked window takes no focus
+			self.window.set_sensitive(False)
+			try:
+				add.run(self.dialog, self.cancelled)
+			finally:
+				self.window.set_sensitive(True)
 		except enroll_helper.EnrollCancelled:
 			# The scan can be started again
 			self.dialog.destroy()
@@ -595,8 +601,8 @@ class OnboardingWindow(gtk.Window):
 
 	def exit(self, widget=None, context=None):
 		"""Cleanly exit"""
-		# A scan that runs releases the camera
-		if self.cancelled is not None:
-			self.cancelled.set()
+		# Not while the window is locked for a scan: the model it saves would be lost
+		if not self.window.get_sensitive():
+			return True
 		gtk.main_quit()
 		sys.exit(0)

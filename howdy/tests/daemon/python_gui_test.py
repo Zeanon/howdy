@@ -5,6 +5,7 @@ import asyncio
 import os
 import shutil
 import sys
+import threading
 import types
 
 SOURCE_DIR, WORK_DIR = sys.argv[1:3]
@@ -39,6 +40,8 @@ for name in (
 	"howdy.cli.add",
 	"howdy.cli.auth",
 	"howdy.cli.keyring",
+	"howdy.cli.list",
+	"howdy.model_limits",
 	"howdy.config_file",
 	"howdy.caller",
 	"howdy.enroll_helper",
@@ -55,8 +58,21 @@ async def check_authorization(bus=None):
 modules["howdy.cli.auth"].check_authorization = check_authorization
 modules["howdy.cli"].keyring = modules["howdy.cli.keyring"]
 modules["howdy.cli"].add = modules["howdy.cli.add"]
+models = []
+
+
+async def list_models(bus):
+	return models
+
+
+modules["howdy.cli.list"].list_models = list_models
+modules["howdy.cli.list"].run = lambda gui: models
+modules["howdy.cli"].list = modules["howdy.cli.list"]
+modules["howdy.model_limits"].many_models = lambda count: False
+modules["howdy.model_limits"].many_models_warning = lambda: "many"
 modules["howdy.config_file"].read_config = lambda *a, **k: {}
 modules["howdy.caller"].session_user = lambda: "tester"
+modules["howdy.config_file"].get_optional_int = lambda *a, **k: None
 modules["howdy"].enroll_helper = modules["howdy.enroll_helper"]
 modules["howdy.enroll_helper"].EnrollCancelled = type(
 	"EnrollCancelled", (Exception,), {}
@@ -315,8 +331,13 @@ for name, error, want in (
 ):
 	did, ran, closed = [], [], []
 
+	served = []
+
 	def add_run(dialog, cancelled, error=error):
 		ran.append((onboarding.builtins.howdy_args.user, dialog, cancelled))
+		served.append(scan.window.get_sensitive())
+		# Closing the window meanwhile is ignored, it would end the process
+		served.append(onboarding.OnboardingWindow.exit(scan))
 		if error is not None:
 			raise error
 
@@ -324,7 +345,14 @@ for name, error, want in (
 	scan = Wizard()
 	scan.dialog = types.SimpleNamespace(destroy=lambda: closed.append(True))
 	scan.cancelled = "the event of Cancel"
-	scan.go_next_slide = lambda: did.append("next")
+	scan.window = gtk.Box()
+
+	def next_slide():
+		did.append("next")
+		unlocked.append(scan.window.get_sensitive())
+
+	unlocked = []
+	scan.go_next_slide = next_slide
 	scan.show_error = lambda _, text: did.append(text)
 	wizard.get_object("scanbutton").set_sensitive(False)
 	onboarding.OnboardingWindow.run_add(scan)
@@ -338,6 +366,102 @@ for name, error, want in (
 		(ran == [("tester", scan.dialog, "the event of Cancel")], closed),
 		(True, [True]),
 	)
+	check(
+		f"wizard scan, {name}: the window is locked while it runs",
+		(served, scan.window.get_sensitive()),
+		([False, True], True),
+	)
+	check(
+		f"wizard scan, {name}: unlocked before the next slide takes the focus",
+		unlocked,
+		[True] if error is None else [],
+	)
+
+# --- the models tab records in the window
+from howdy_gtk import tab_models  # noqa: E402
+
+
+class Tab:
+	window = gtk.Window()
+	active_user = "tester"
+	loaded = []
+
+	def load_model_list(self):
+		self.loaded.append(True)
+
+
+tab = Tab()
+box = gtk.Box()
+add_button = gtk.Button(label="Add")
+box.add(gtk.Button(label="Other"))
+box.add(add_button)
+tab.window.add(box)
+tab.window.show_all()
+for name, error in (("a model is saved", None), ("a failure", RuntimeError("no camera"))):
+	served = []
+
+	def add_run(dialog, cancelled, error=error):
+		served.append(tab.window.get_sensitive())
+		if error is not None:
+			raise error
+
+	modules["howdy.cli.add"].run = add_run
+	tab.window.set_focus(add_button)
+	before = len(shown)
+	tab_models.execute_add(tab, gtk.Dialog(), "laptop", threading.Event())
+	check(
+		f"models tab, {name}: locked while it runs, then as before",
+		(served, tab.window.get_sensitive(), tab.window.get_focus() is add_button),
+		([False], True, True),
+	)
+	check(
+		f"models tab, {name}: its message",
+		shown[before:],
+		[] if error is None else ["Error while adding model:"],
+	)
+
+ran = []
+modules["howdy.cli.add"].run = lambda dialog, cancelled: ran.append(True)
+cancelled = threading.Event()
+cancelled.set()
+tab_models.execute_add(tab, gtk.Dialog(), "laptop", cancelled)
+check("models tab, cancelled before the scan: it does not start", ran, [])
+
+tab.window.destroy()
+
+# --- the start of the whole window, with the wizard and the main loop replaced
+import runpy  # noqa: E402
+
+from howdy_gtk import paths_factory  # noqa: E402
+
+paths_factory.main_window_wireframe_path = lambda: os.path.join(glade_dir, "main.glade")
+started = []
+onboarding.OnboardingWindow = lambda: started.append("wizard")
+
+
+def main_loop():
+	window = sys._getframe(1).f_locals["self"]
+	started.append("window")
+	# Closing is ignored while a model is recorded, it would end the process
+	window.window.set_sensitive(False)
+	started.append(window.exit())
+	window.window.set_sensitive(True)
+
+
+gtk.main = main_loop
+gtk.main_quit = lambda: None
+for name, have, want in (
+	("with a model", [["0", "now", "laptop", "1"]], ["window", True]),
+	("without one", [], ["wizard"]),
+):
+	started.clear()
+	models[:] = have
+	sys.argv[1:] = []
+	try:
+		runpy.run_module("howdy_gtk.__main__", run_name="howdy_gtk_window")
+	except SystemExit:
+		pass
+	check(f"start, {name}", started, want)
 
 print("all checks passed" if failures == 0 else f"{failures} checks failed")
 sys.exit(1 if failures else 0)

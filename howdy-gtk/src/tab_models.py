@@ -158,16 +158,27 @@ def execute_add(
 	cancelled,
 ):
 	"""Run `howdy add`, the dialog shows the live guidance."""
+	# Cancelled before the scan has started: polkit is not asked for it
+	if cancelled.is_set():
+		dialog.destroy()
+		return False
 
 	builtins.howdy_args = Args(
 		y=True, gui=True, plain=True, user=self.active_user, arguments=[entered_name]
 	)
 
+	# add.py serves the window while it waits: no other button may be used meanwhile
+	focus = self.window.get_focus()
+	self.window.set_sensitive(False)
 	try:
 		add.run(dialog, cancelled)
 	except Exception as exc:
 		on_error(S("Error while adding model:"), exc, self.window)
 	finally:
+		self.window.set_sensitive(True)
+		# Locking the window has taken the focus
+		if focus is not None:
+			self.window.set_focus(focus)
 		dialog.destroy()
 		self.load_model_list()
 	return False

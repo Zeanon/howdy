@@ -198,13 +198,29 @@ async def _run(dialog=None, cancelled=None):
 			work, cancelled, enroll_helper.pump_gtk, discard
 		)
 
+	async def while_waiting(request, cancellable=True):
+		# Polkit may ask for a password, the management daemon may have to start: the window
+		# has to keep answering meanwhile
+		if cancelled is None:
+			return await request
+		task = asyncio.ensure_future(request)
+		# The request is sent before the window is served for the first time
+		while not (await asyncio.wait({task}, timeout=0.02))[0]:
+			enroll_helper.pump_gtk()
+			if cancellable and cancelled.is_set():
+				task.cancel()
+				raise enroll_helper.EnrollCancelled()
+		return task.result()
+
 	bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
 	try:
 		user = builtins.howdy_args.user
 		try:
-			await check_authorization(
-				bus=bus, caller_uid=os.geteuid(), target_user=user
+			await while_waiting(
+				check_authorization(bus=bus, caller_uid=os.geteuid(), target_user=user)
 			)
+		except enroll_helper.EnrollCancelled:
+			raise
 		except Exception as exc:
 			exit(f"Authorization failed: {exc}")
 
@@ -222,7 +238,9 @@ async def _run(dialog=None, cancelled=None):
 		)
 
 		try:
-			encodings = await list_models(bus)
+			encodings = await while_waiting(list_models(bus))
+		except enroll_helper.EnrollCancelled:
+			raise
 		except Exception:
 			encodings = []
 
@@ -348,7 +366,10 @@ async def _run(dialog=None, cancelled=None):
 		say(S("Captured {} face samples").format(len(samples)))
 
 		try:
-			await send_model(bus, insert_model)
+			# Not cancelled any more, the samples are there: the buttons of the dialog go grey
+			if dialog is not None:
+				dialog.get_content_area().set_sensitive(False)
+			await while_waiting(send_model(bus, insert_model), cancellable=False)
 		except Exception as exc:
 			exit(f"Failed to save face model: {exc}")
 

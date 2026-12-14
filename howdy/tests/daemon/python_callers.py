@@ -3128,6 +3128,103 @@ check(
 check("howdy clear ends well", clear_code, 0)
 check("the models of the user are cleared", cleared, [["someone"]])
 
+pumped = []
+
+
+async def asks_for_a_password(**kwargs):
+	# Until the window has been served a few times, as polkit waits for the one who types
+	while len(pumped) < 3:
+		await asyncio.sleep(0.01)
+
+
+async def never_answered(**kwargs):
+	await asyncio.sleep(30)
+
+
+for owner, attribute, value in patched:
+	setattr(owner, attribute, value)
+builtins.howdy_args.gui = True
+for name, polkit, pump, want in (
+	("the window is served", asks_for_a_password, lambda event: None, ("saved", 1)),
+	("Cancel ends the wait", never_answered, lambda event: event.set(), ("cancelled", 0)),
+):
+	add.check_authorization = polkit
+	event = threading.Event()
+	pumped.clear()
+	sent.clear()
+	with mock.patch.object(
+		add.enroll_helper,
+		"pump_gtk",
+		lambda pump=pump, event=event: (pumped.append(True), pump(event)),
+	):
+		try:
+			# A hang would be the failure
+			asyncio.run(asyncio.wait_for(add._run(cancelled=event), 10))
+			result = "saved"
+		except add.enroll_helper.EnrollCancelled:
+			result = "cancelled"
+		except Exception as exc:
+			result = repr(exc)
+	check(f"howdy add in a window, polkit asks: {name}", (result, len(sent)), want)
+
+
+class SlowManagementBus(ManagementBus):
+	"""A management daemon that answers one request only after the window was served"""
+
+	slow = None
+	# While that request is waiting for its answer
+	waiting = False
+
+	async def call(self, message):
+		if message.member == self.slow:
+			SlowManagementBus.waiting = True
+			start = len(pumped)
+			while len(pumped) < start + 3:
+				await asyncio.sleep(0.01)
+			SlowManagementBus.waiting = False
+		return await super().call(message)
+
+
+add.check_authorization = authorized
+add.MessageBus = SlowManagementBus
+for name, member, cancel, want in (
+	("the window is served while the models are listed", "List", False, ("saved", 1)),
+	("Cancel ends the wait for the list", "List", True, ("cancelled", 0)),
+	("the window is served while the model is saved", "Add", False, ("saved", 1)),
+	("Cancel does not lose the samples", "Add", True, ("saved", 1)),
+):
+	SlowManagementBus.slow = member
+	SlowManagementBus.waiting = False
+	event = threading.Event()
+	pumped.clear()
+	sent.clear()
+
+	dialog = mock.MagicMock()
+
+	def pump(cancel=cancel, event=event):
+		pumped.append(True)
+		if cancel and SlowManagementBus.waiting:
+			event.set()
+
+	with mock.patch.object(add.enroll_helper, "pump_gtk", pump):
+		try:
+			asyncio.run(asyncio.wait_for(add._run(dialog=dialog, cancelled=event), 10))
+			result = "saved"
+		except add.enroll_helper.EnrollCancelled:
+			result = "cancelled"
+		except Exception as exc:
+			result = repr(exc)
+	check(f"howdy add in a window: {name}", (result, len(sent)), want)
+	check(
+		f"howdy add in a window: {name}: its buttons are grey once it saves",
+		dialog.get_content_area.return_value.set_sensitive.call_args_list,
+		[mock.call(False)] * want[1],
+	)
+
+builtins.howdy_args.gui = False
+for owner, attribute, value in originals:
+	setattr(owner, attribute, value)
+
 released = []
 
 

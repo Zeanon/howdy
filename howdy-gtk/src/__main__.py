@@ -224,6 +224,9 @@ class MainWindow(gtk.Window):
 
 	def exit(self, widget=None, context=None):
 		"""Cleanly exit"""
+		# Not while the window is locked for a scan: the model it saves would be lost
+		if not self.window.get_sensitive():
+			return True
 		self.release()
 
 		gtk.main_quit()
