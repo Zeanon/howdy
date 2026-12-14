@@ -78,7 +78,17 @@ async def list_models(bus):
 
 
 modules["howdy.cli.list"].list_models = list_models
-modules["howdy.cli.list"].run = lambda gui: models
+# Set: the list of the window fails with this
+list_fails = []
+
+
+def run_list(gui):
+	if list_fails:
+		raise RuntimeError(list_fails[0])
+	return models
+
+
+modules["howdy.cli.list"].run = run_list
 modules["howdy.cli"].list = modules["howdy.cli.list"]
 modules["howdy.model_limits"].many_models = lambda count: False
 modules["howdy.model_limits"].many_models_warning = lambda: "many"
@@ -548,6 +558,23 @@ for name, user, have, argv, want in (
 	check(f"start, {name}", (started, messages), want)
 
 check("closed before the loop runs: it ends, nothing to quit", closed_without_loop[:1], [[]])
+
+# polkit says no to the list: the window stays and says why
+list_fails.append("Authorization failed: no")
+started.clear()
+models[:] = [["0", "now", "laptop", "1"]]
+modules["howdy.caller"].session_user = lambda: "tester"
+sys.argv[1:] = []
+before = len(shown)
+try:
+	runpy.run_module("howdy_gtk.__main__", run_name="howdy_gtk_window")
+except SystemExit:
+	pass
+check(
+	"a list that is refused: the window is there and says why",
+	(started[:1], shown[before:]),
+	(["window"], ["Error while loading the models"]),
+)
 
 print("all checks passed" if failures == 0 else f"{failures} checks failed")
 sys.exit(1 if failures else 0)

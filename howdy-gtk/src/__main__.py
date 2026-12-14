@@ -186,7 +186,11 @@ class MainWindow(gtk.Window):
 			y=True, gui=True, plain=True, user=self.active_user, arguments=[]
 		)
 
-		user_models = run_served(self.window, lambda: list.run(gui=True))
+		try:
+			user_models = run_served(self.window, lambda: list.run(gui=True))
+		except Exception as exc:  # noqa: BLE001
+			tab_models.on_error(S("Error while loading the models"), exc, self.window)
+			user_models = []
 
 		# Add the models to the datamodel
 		for model in user_models:

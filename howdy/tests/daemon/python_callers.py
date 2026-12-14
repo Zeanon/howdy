@@ -1126,6 +1126,56 @@ def python_cli_keyring():
 
 python_cli_keyring()
 
+
+def refused_list():
+	"""howdy list for a window, polkit says no: the window has to get the reason"""
+	from howdy.cli import list as cli_list
+
+	class Bus:
+		def __init__(self, **kwargs):
+			pass
+
+		async def connect(self):
+			return self
+
+		def disconnect(self):
+			pass
+
+	async def denied(**kwargs):
+		raise PermissionError("Polkit authorization denied")
+
+	originals = cli_list.MessageBus, cli_list.check_authorization
+	cli_list.MessageBus, cli_list.check_authorization = Bus, denied
+	builtins.howdy_args = types.SimpleNamespace(user="root", gui=True, plain=True, y=True, arguments=[])
+	try:
+		cli_list.run(gui=True)
+		said = "no failure"
+	except SystemExit:
+		said = "ended"
+	except RuntimeError as exc:
+		said = str(exc)
+	check("windows: a refused list is raised", said, "Authorization failed: Polkit authorization denied")
+
+	async def allowed(**kwargs):
+		pass
+
+	async def fails(bus):
+		raise RuntimeError("Failed to list face models")
+
+	original_list = cli_list.list_models
+	cli_list.check_authorization, cli_list.list_models = allowed, fails
+	try:
+		said = cli_list.run(gui=True)
+	except RuntimeError as exc:
+		said = str(exc)
+	finally:
+		cli_list.MessageBus, cli_list.check_authorization = originals
+		cli_list.list_models = original_list
+	check("windows: a failed list is raised, not shown as empty", said, "Failed to list face models")
+
+
+refused_list()
+
 print("--- the D-Bus policy")
 from xml.etree import ElementTree
 

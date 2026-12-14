@@ -54,6 +54,9 @@ async def _run(gui=False):
 				bus=bus, caller_uid=os.geteuid(), target_user=user
 			)
 		except Exception as exc:
+			# A window shows why, ending would take it away without a word
+			if gui:
+				raise RuntimeError(f"Authorization failed: {exc}") from exc
 			print(f"Authorization failed: {exc}")
 			sys.exit(1)
 
@@ -62,8 +65,9 @@ async def _run(gui=False):
 		try:
 			encodings = await list_models(bus)
 		except Exception as exc:
+			# An empty list would look like the models are gone
 			if gui:
-				return []
+				raise
 
 			print(S("Failed to retrieve face models: {}").format(exc))
 			sys.exit(1)
