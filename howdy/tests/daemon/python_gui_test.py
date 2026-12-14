@@ -1,4 +1,4 @@
-# The keyring tab of the Python window and the keyring step of its setup wizard, without the daemon:
+# The keyring tab of the Python window and the keyring and scan steps of its setup wizard, without the daemon:
 # the calls to the management daemon are replaced and the dialogs are answered from here.
 # Usage: python_gui_test.py <howdy-gtk/src> <work directory>   (needs a display and PyGObject)
 import asyncio
@@ -36,6 +36,7 @@ modules = {}
 for name in (
 	"howdy",
 	"howdy.cli",
+	"howdy.cli.add",
 	"howdy.cli.auth",
 	"howdy.cli.keyring",
 	"howdy.config_file",
@@ -53,6 +54,7 @@ async def check_authorization(bus=None):
 
 modules["howdy.cli.auth"].check_authorization = check_authorization
 modules["howdy.cli"].keyring = modules["howdy.cli.keyring"]
+modules["howdy.cli"].add = modules["howdy.cli.add"]
 modules["howdy.config_file"].read_config = lambda *a, **k: {}
 modules["howdy.caller"].session_user = lambda: "tester"
 modules["howdy"].enroll_helper = modules["howdy.enroll_helper"]
@@ -303,6 +305,39 @@ check(
 	result().startswith("Error while storing the password"),
 	True,
 )
+
+# --- the scan of the setup wizard runs `howdy add` in the window
+cancelled_type = modules["howdy.enroll_helper"].EnrollCancelled
+for name, error, want in (
+	("a model is saved", None, (["next"], True)),
+	("cancelled: it can be started again", cancelled_type(), ([], True)),
+	("a failure is shown", RuntimeError("no camera"), (["no camera"], False)),
+):
+	did, ran, closed = [], [], []
+
+	def add_run(dialog, cancelled, error=error):
+		ran.append((onboarding.builtins.howdy_args.user, dialog, cancelled))
+		if error is not None:
+			raise error
+
+	modules["howdy.cli.add"].run = add_run
+	scan = Wizard()
+	scan.dialog = types.SimpleNamespace(destroy=lambda: closed.append(True))
+	scan.cancelled = "the event of Cancel"
+	scan.go_next_slide = lambda: did.append("next")
+	scan.show_error = lambda _, text: did.append(text)
+	wizard.get_object("scanbutton").set_sensitive(False)
+	onboarding.OnboardingWindow.run_add(scan)
+	check(
+		f"wizard scan, {name}",
+		(did, wizard.get_object("scanbutton").get_sensitive() or error is None),
+		want,
+	)
+	check(
+		f"wizard scan, {name}: its dialog and user",
+		(ran == [("tester", scan.dialog, "the event of Cancel")], closed),
+		(True, [True]),
+	)
 
 print("all checks passed" if failures == 0 else f"{failures} checks failed")
 sys.exit(1 if failures else 0)

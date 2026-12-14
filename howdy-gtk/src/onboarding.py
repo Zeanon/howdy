@@ -15,7 +15,7 @@ from . import paths_factory
 from howdy import enroll_helper  # type: ignore
 from howdy.config_file import read_config  # type: ignore
 from howdy.caller import session_user  # type: ignore
-from howdy.cli import keyring  # type: ignore
+from howdy.cli import add, keyring  # type: ignore
 from .tab_keyring import confirm_replacing
 from collections import namedtuple
 
@@ -41,9 +41,7 @@ def privileged(argv):
 def run_in_background(argv, on_line, on_done):
 	"""Run a command without holding up the window, asking for root may take a while.
 	on_line(line) gets its output, on_done(status, output) is called when it has
-	ended, both in the UI thread. Returns a function that ends the command"""
-	processes = []
-	stopped = threading.Event()
+	ended, both in the UI thread"""
 
 	def work():
 		lines = []
@@ -51,10 +49,6 @@ def run_in_background(argv, on_line, on_done):
 			with subprocess.Popen(
 				argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
 			) as process:
-				processes.append(process)
-				# Stopped before it had started
-				if stopped.is_set():
-					process.terminate()
 				for raw in process.stdout:
 					lines.append(raw.decode("utf-8", "replace"))
 					glib.idle_add(lambda line=lines[-1]: on_line(line) and False)
@@ -66,13 +60,6 @@ def run_in_background(argv, on_line, on_done):
 
 	threading.Thread(target=work, daemon=True).start()
 
-	def stop():
-		stopped.set()
-		for process in processes:
-			process.terminate()
-
-	return stop
-
 
 class OnboardingWindow(gtk.Window):
 	def __init__(self):
@@ -83,11 +70,10 @@ class OnboardingWindow(gtk.Window):
 		self.builder = gtk.Builder()
 		self.builder.add_from_file(paths_factory.onboarding_wireframe_path())
 		self.builder.connect_signals(self)
-		# Ends `howdy add` while it runs
-		self.stop_add = None
-		# The delay before it starts
+		# Set by Cancel while a model is recorded, None without a scan
+		self.cancelled = None
+		# The delay before the scan starts
 		self.start_add = None
-		self.add_cancelled = False
 
 		self.window = self.builder.get_object("onboardingwindow")
 		self.slidecontainer = self.builder.get_object("slidecontainer")
@@ -467,50 +453,53 @@ class OnboardingWindow(gtk.Window):
 
 	def on_scanbutton_click(self, button):
 		button.set_sensitive(False)
-		self.dialog = gtk.MessageDialog(transient_for=self, modal=True)
-		self.dialog.set_title(S("Creating Model"))
-		self.dialog.props.text = S("Please look directly into the camera")
+		# The dialog of the models tab: the recording shows the camera and its guidance in it
+		self.dialog = enroll_helper.create_enroll_dialog(parent=self.window)
+		self.cancelled = enroll_helper.watch_cancel(self.dialog)
 		# Cancel and Escape. The dialog goes away when the scan has ended
-		self.add_cancelled = False
-		self.dialog.add_button("Cancel", gtk.ResponseType.CANCEL)
 		self.dialog.connect("response", self.on_scan_cancel)
-		self.dialog.connect("delete-event", lambda *_: True)
+
+		content = self.dialog.get_content_area()
+		label = gtk.Label(label=S("Please look directly into the camera"))
+		content.pack_start(label, True, True, 20)
+		cancel_button = gtk.Button(label="Cancel")
+		cancel_button.connect(
+			"clicked", lambda _: self.dialog.response(gtk.ResponseType.CANCEL)
+		)
+		content.pack_end(cancel_button, False, False, 20)
 		self.dialog.show_all()
 
 		# Wait a bit to allow the user to read the dialog
 		self.start_add = glib.timeout_add(600, self.run_add)
 
 	def on_scan_cancel(self, dialog, response):
-		self.add_cancelled = True
+		# Before the scan has started there is nothing that would end it
 		if self.start_add is not None:
 			glib.source_remove(self.start_add)
 			self.start_add = None
 			dialog.destroy()
 			self.builder.get_object("scanbutton").set_sensitive(True)
-		elif self.stop_add is not None:
-			dialog.set_response_sensitive(gtk.ResponseType.CANCEL, False)
-			self.stop_add()
 
 	def run_add(self):
+		"""Run `howdy add`, the dialog shows the live guidance."""
 		self.start_add = None
+		builtins.howdy_args = Args(
+			y=True, gui=True, plain=True, user=session_user(), arguments=[]
+		)
 
-		def added(status, output):
-			self.stop_add = None
+		try:
+			add.run(self.dialog, self.cancelled)
+		except enroll_helper.EnrollCancelled:
+			# The scan can be started again
 			self.dialog.destroy()
-
-			# A scan that was cancelled can still have saved its model
-			if status == enroll_helper.EXIT_CANCELLED or (
-				self.add_cancelled and status != 0
-			):
-				# The scan can be started again
-				self.builder.get_object("scanbutton").set_sensitive(True)
-				return
-			if status != 0:
-				self.show_error(S("Can't save face model"), output)
-				return
+			self.builder.get_object("scanbutton").set_sensitive(True)
+		except Exception as exc:
+			self.dialog.destroy()
+			self.show_error(S("Can't save face model"), str(exc))
+		else:
+			self.dialog.destroy()
 			self.go_next_slide()
-
-		self.stop_add = run_in_background(["howdy", "add", "-y"], print, added)
+		return False
 
 	def finish(self):
 		radio_buttons = self.builder.get_object("radiobalanced").get_group()
@@ -606,7 +595,8 @@ class OnboardingWindow(gtk.Window):
 
 	def exit(self, widget=None, context=None):
 		"""Cleanly exit"""
-		if self.stop_add is not None:
-			self.stop_add()
+		# A scan that runs releases the camera
+		if self.cancelled is not None:
+			self.cancelled.set()
 		gtk.main_quit()
 		sys.exit(0)
