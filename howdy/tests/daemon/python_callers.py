@@ -665,6 +665,7 @@ async def management():
 			"PermissionError" if DAEMON != 0 else "asks polkit",
 		),
 		("unknown user", 0, "no-such-user-howdy", "ValueError"),
+		("a target without a caller", None, own, "ValueError"),
 	):
 		try:
 			await check_authorization(

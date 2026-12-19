@@ -34,10 +34,16 @@ async def check_authorization(
 		bus_name = bus.unique_name
 
 	if caller_uid is not None or target_user is not None:
+		if caller_uid is None:
+			raise ValueError("Caller uid missing")
+
 		try:
 			target_uid = pwd.getpwnam(target_user).pw_uid
+		except TypeError:
+			raise ValueError("Target user missing")
 		except KeyError:
-			raise ValueError(f"Unknown user: {target_user}")
+			raise ValueError(f"Unknown target user: {target_user}")
+
 		if not may_access(caller_uid, target_uid):
 			raise PermissionError(
 				f"Not authorized to modify models for user {target_user}"
