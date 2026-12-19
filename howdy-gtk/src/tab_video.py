@@ -10,12 +10,22 @@ MAX_HEIGHT = 300
 MAX_WIDTH = 300
 
 
+def no_picture(self, message):
+	"""Say why there is no preview, not to leave the last picture standing"""
+	print(message)
+	self.opencvimage.set_from_icon_name("camera-disabled", gtk.IconSize.DIALOG)
+	# Nor what was said about the camera of that picture
+	for name in ("videoid", "videores", "videoresused", "videorecorder"):
+		self.builder.get_object(name).set_text("")
+
+
 def on_page_switch(self, notebook, page, page_num):
 	if page_num == 1:
 		try:
 			self.config = read_config(paths_factory.config_file_path())
 		except Exception:
-			print(S("Can't open camera"))
+			no_picture(self, S("Can't open camera"))
+			return
 
 		path = self.config.get("video", "device_path")
 
@@ -25,12 +35,21 @@ def on_page_switch(self, notebook, page, page_num):
 
 			self.cv2 = cv2
 		except Exception:
-			print(S("Can't import OpenCV2"))
+			no_picture(self, S("Can't import OpenCV2"))
+			return
 
 		try:
 			self.capture = cv2.VideoCapture(path, cv2.CAP_V4L)
 		except Exception:
-			print(S("Can't open camera"))
+			no_picture(self, S("Can't open camera"))
+			return
+
+		# A device that can not be opened raises nothing
+		if not self.capture.isOpened():
+			self.capture.release()
+			self.capture = None
+			no_picture(self, S("Can't open camera"))
+			return
 
 		self.original_brightness = None
 		# Empty or no number is not set
@@ -105,8 +124,7 @@ def capture_frame(self):
 	ok, frame = self.capture.read()
 	if not ok:
 		# No picture: say so and stop, the next switch to the tab tries again
-		print(S("Can't open camera"))
-		self.opencvimage.set_from_icon_name("camera-disabled", gtk.IconSize.DIALOG)
+		no_picture(self, S("Can't open camera"))
 		return
 
 	frame = self.cv2.flip(frame, 1)
