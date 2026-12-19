@@ -314,18 +314,21 @@ class ManagementInterface:
 				except FileNotFoundError:
 					encodings = []
 
-				if (
-					isinstance(encodings, list)
-					and len(encodings) >= MAX_MODELS_PER_USER
-				):
-					raise ValueError("Too many face models, please remove one first")
-
-				model["id"] = encodings[-1]["id"] + 1 if encodings else 0
-
+				# The file is checked before anything is read from it: a broken file must
+				# be reported as such and not fail in the arithmetic below
 				if not isinstance(encodings, list) or not all(
 					isinstance(encoding, dict) for encoding in encodings
 				):
 					raise ValueError("Existing face model file is invalid")
+
+				if len(encodings) >= MAX_MODELS_PER_USER:
+					raise ValueError("Too many face models, please remove one first")
+
+				last_id = encodings[-1].get("id") if encodings else -1
+				if not isinstance(last_id, int) or isinstance(last_id, bool):
+					raise ValueError("Existing face model file is invalid")
+
+				model["id"] = last_id + 1
 
 				encodings.append(model)
 
