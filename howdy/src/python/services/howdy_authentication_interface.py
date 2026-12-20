@@ -1,4 +1,7 @@
 import os
+import gc
+import ctypes
+import contextlib
 import re
 import cv2
 import pwd
@@ -50,6 +53,10 @@ SLEEP_WAIT = 3
 LOGIN_BUS = "org.freedesktop.login1"
 LOGIN_PATH = "/org/freedesktop/login1"
 LOGIN_INTERFACE = "org.freedesktop.login1.Manager"
+
+# How long a poll of the client is waited for when the keepalive has run out while
+# the models were loaded
+LOAD_KEEPALIVE_GRACE = 0.5
 
 # The longest timeout a caller without privileges can ask for, if the config does not
 # allow more
@@ -125,6 +132,9 @@ class Preview(NamedTuple):
 
 
 class HowdyAuthenticator:
+	# Set while unload_models() holds _models_lock
+	_unloading = False
+
 	def __init__(self, auth_ui):
 		self._camera_lock = threading.Lock()
 		self._initialized = False
@@ -148,6 +158,8 @@ class HowdyAuthenticator:
 		self._models_lock = threading.Lock()
 		self._config_loaded = None
 		self._model_options = None
+		# The models were dropped to save memory: the settings are in use all the same
+		self._unloaded = False
 		# Read before it is parsed, so that a change in between is seen at the next
 		# request
 		self._load(self._config_text())
@@ -193,6 +205,7 @@ class HowdyAuthenticator:
 			self._model_options = None
 			self._initialize_models()
 			self._model_options = options
+			self._unloaded = False
 		self._initialize_checks()
 
 		self._config_loaded = text
@@ -201,32 +214,44 @@ class HowdyAuthenticator:
 	def _load_if_needed(self, changed):
 		"""Load the config file if it was changed or the last try failed, False if it
 		fails now"""
-		if self._initialized and not changed:
+		if self._initialized and not self._unloaded and not changed:
 			return True
 		with self._models_lock:
-			text = self._settled_config_text()
-			if text is None:
-				syslog.syslog(
-					syslog.LOG_WARNING,
-					"The config file is empty, can not be read or is still being written",
-				)
-				# The settings in use stay, without models there are none
-				return self._initialized
+			# Dropped to save memory: they are loaded with the settings in use, the
+			# file is not read for that
+			text = None
+			if changed or not self._unloaded:
+				text = self._settled_config_text()
+				if text is None:
+					syslog.syslog(
+						syslog.LOG_WARNING,
+						"The config file is empty, can not be read or is still being written",
+					)
+					# The settings in use stay, without models there are none
+					if not self._unloaded:
+						return self._initialized
 
-			syslog.syslog(
-				syslog.LOG_INFO,
-				"Loading the changed config"
-				if changed
-				else "Loading the config and the models anew",
-			)
+			if text is not None:
+				syslog.syslog(
+					syslog.LOG_INFO,
+					"Loading the changed config"
+					if changed
+					else "Loading the config and the models anew",
+				)
 			try:
-				self._load(text)
+				self._load(self._config_loaded if text is None else text)
 			# The models end the process if they can't be loaded at its start
 			except (Exception, SystemExit):
-				syslog.syslog(syslog.LOG_ERR, "Could not load the changed config")
+				syslog.syslog(
+					syslog.LOG_ERR,
+					"Could not load the models anew"
+					if text is None
+					else "Could not load the changed config",
+				)
 				syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
 				# Nothing is authenticated with half of it, the next request tries again
 				self._model_options = None
+				self._unloaded = False
 				return False
 			return True
 
@@ -237,6 +262,11 @@ class HowdyAuthenticator:
 		file is compared. With a config that is not loaded yet a model of either
 		detector counts, authenticate() looks again."""
 		locked = self._models_lock.acquire(blocking=False)
+		# Unloading is short and changes nothing of the config: waited for, not taken
+		# for a change of it
+		if not locked:
+			# Without _unloading an unload may have ended between the two looks
+			locked = self._models_lock.acquire(blocking=self._unloading)
 		try:
 			# While it is loaded right now, the authentication looks again
 			changed = True
@@ -277,6 +307,12 @@ class HowdyAuthenticator:
 		self.use_openvino = self.config.getboolean(
 			"face_authentication", "use_openvino"
 		)
+		# In seconds after a scan, -1 for never
+		unload_after = str_to_seconds(
+			get_non_empty(self.config, "face_authentication", "unload_models_after")
+		)
+		# A year is as good as never, far more would overflow the timer
+		self.unload_after = max(-1, min(unload_after, 365 * 24 * 3600))
 		self.timeout = str_to_seconds(
 			get_non_empty(self.config, "face_authentication", "timeout")
 		)
@@ -522,6 +558,16 @@ class HowdyAuthenticator:
 			# Whatever changed the config, howdy set or an editor, it counts from now on
 			if not self._load_if_needed(config_changed):
 				return HowdyStatus.NotInitialized
+			# Loading takes its time: nobody may want the result any more
+			if cancel_event.is_set() or timeout.process_ended():
+				return HowdyStatus.Cancelled
+			if timeout.time <= time.monotonic():
+				# dlib stalls every other thread while it loads: a poll of the client
+				# may still wait to be handled
+				if cancel_event.wait(LOAD_KEEPALIVE_GRACE) or timeout.process_ended():
+					return HowdyStatus.Cancelled
+				if timeout.time <= time.monotonic():
+					return HowdyStatus.KeepAliveTimeout
 			# Nothing to look for, neither the popup nor the camera are needed.
 			# preview() could not say that for a config that was not loaded yet
 			if not self._has_encodings(username, [self._encoding_size()]):
@@ -590,31 +636,71 @@ class HowdyAuthenticator:
 						self.auth_ui.Close(self.ui_uid)
 						self.ui_uid = None
 
+	def unload_models(self):
+		"""Unless unload_models_after is -1 the models (and the OpenVINO context) are
+		dropped, the next authentication loads them again."""
+		if self.unload_after < 0 or self._unloaded:
+			return
+		# Not under a scan
+		with self._camera_lock:
+			# Before the lock: preview() must not find it taken without the flag
+			self._unloading = True
+			try:
+				with self._models_lock:
+					try:
+						self._drop_models()
+					except Exception:
+						# Half of them may be gone, the next request reads the config file
+						self._initialized = False
+						self._model_options = None
+						raise
+					# After a load that has failed there are none, the next request reads
+					# the config file then
+					self._unloaded = self._initialized
+					gc.collect()
+					# What was freed goes back to the system, otherwise the process keeps
+					# most of it
+					with contextlib.suppress(OSError, AttributeError):
+						ctypes.CDLL(None).malloc_trim(0)
+					if self._unloaded:
+						syslog.syslog(syslog.LOG_INFO, "The models are unloaded")
+			finally:
+				self._unloading = False
+
+	def _drop_models(self):
+		"""The models (and the OpenVINO context) go, _models_lock has to be held"""
+		close_detector = getattr(self.face_detector, "close", None)
+		if close_detector is not None:
+			close_detector()
+		self.face_encoder = None
+		self.face_detector = None
+		self.pose_predictor = None
+		self.spoof_detector = None
+		self.spoof_detector_flir = None
+		self.micromotion_detector = None
+		# Also after a change to dlib, the context of before would stay
+		openvino_face = sys.modules.get(f"{__package__}.openvino_face")
+		if openvino_face is not None:
+			# Only now: no model is alive any more
+			openvino_face.reset_core()
+		self._model_options = None
+
 	def reload_models(self):
 		"""The computer has woken up: what was loaded onto a device (a GPU) may be gone, so the
 		OpenVINO context and the models are made anew, now and not only when the next
 		request needs them"""
 		if not getattr(self, "use_openvino", False):
 			return
+		# Nothing to make anew, the next authentication does
+		if self.unload_after >= 0:
+			self.unload_models()
+			return
 		with self._models_lock:
 			syslog.syslog(
 				syslog.LOG_INFO,
 				"The computer has woken up, the OpenVINO context and the models are loaded anew",
 			)
-			close_detector = getattr(self.face_detector, "close", None)
-			if close_detector is not None:
-				close_detector()
-			self.face_encoder = None
-			self.face_detector = None
-			self.pose_predictor = None
-			self.spoof_detector = None
-			self.spoof_detector_flir = None
-			self.micromotion_detector = None
-			from . import openvino_face  # type: ignore
-
-			# Only now: no model is alive any more
-			openvino_face.reset_core()
-			self._model_options = None
+			self._drop_models()
 			self._initialized = False
 		# Without models the last try has failed, so this loads them. If it fails the next
 		# request tries again
@@ -1094,6 +1180,10 @@ class AuthenticationInterface(ServiceInterface):
 			max_workers=1,
 			thread_name_prefix="howdy-auth",
 		)
+		# The models of the start count as used now
+		self.unload_timer = None
+		self.unload_at = 0.0
+		self._unload_later()
 
 		self.lock = threading.Lock()
 		self.requests = {}
@@ -1263,6 +1353,8 @@ class AuthenticationInterface(ServiceInterface):
 					self.busy_callers.clear()
 
 			self._clear_later(request_id)
+			# From the last scan on
+			self._unload_later()
 
 		self.executor.submit(run_authentication)
 		return request_id
@@ -1378,6 +1470,32 @@ class AuthenticationInterface(ServiceInterface):
 			)
 		# Now the computer can go to sleep
 		self.release_sleep_lock()
+
+	def _unload_later(self):
+		"""Unload the models once no scan has used them for unload_models_after"""
+		if self.unload_timer is not None:
+			self.unload_timer.cancel()
+			self.unload_timer = None
+		delay = self.authenticator.unload_after
+		if delay < 0:
+			return
+		self.unload_at = time.monotonic() + delay
+		# On the thread of the scans
+		self.unload_timer = threading.Timer(
+			delay, self.executor.submit, (self._unload_models,)
+		)
+		self.unload_timer.daemon = True
+		self.unload_timer.start()
+
+	def _unload_models(self):
+		# Not if the next scan waits already, or one has run since the timer was started
+		if self.active_request is not None or time.monotonic() < self.unload_at:
+			return
+		try:
+			self.authenticator.unload_models()
+		except Exception:
+			syslog.syslog(syslog.LOG_ERR, "Unloading the models failed")
+			syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
 
 	def _reload_models(self):
 		try:

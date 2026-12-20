@@ -250,12 +250,31 @@ void AuthenticationService::shutdown() {
 }
 
 void AuthenticationService::worker_loop() {
+	// When the models are to be unloaded. The ones of the start count as used now
+	std::optional<Clock::time_point> unload_at;
+	const auto unload_later = [this, &unload_at] {
+		const auto delay = authenticator_.unload_delay();
+		unload_at = delay.count() >= 0 ? std::optional(Clock::now() + delay) : std::nullopt;
+	};
+	unload_later();
 	for (;;) {
 		std::shared_ptr<Request> request;
 		std::string request_id;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
-			wakeup_.wait(lock, [this] { return stopping_ || pending_ != nullptr || reload_models_; });
+			const auto woken = [this] { return stopping_ || pending_ != nullptr || reload_models_; };
+			if (!unload_at.has_value()) {
+				wakeup_.wait(lock, woken);
+			} else if (!wakeup_.wait_until(lock, *unload_at, woken)) {
+				lock.unlock();
+				unload_at.reset();
+				try {
+					authenticator_.unload_models();
+				} catch (const std::exception& exc) {
+					log(LOG_ERR, std::string("Unloading the models failed: ") + exc.what());
+				}
+				continue;
+			}
 			if (stopping_) {
 				return;
 			}
@@ -299,6 +318,9 @@ void AuthenticationService::worker_loop() {
 			busy_callers_.clear();
 		}
 		idle_.notify_all();
+
+		// From the last scan on
+		unload_later();
 	}
 }
 

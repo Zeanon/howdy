@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -140,6 +141,15 @@ class Authenticator {
 	// and the models are made anew, now and not only when the next request needs them
 	void reload_models();
 
+	// Unless unload_models_after is -1 the models (and the OpenVINO context) are dropped, the next authentication
+	// loads them again. Nothing with -1. On the thread of authenticate()
+	void unload_models();
+
+	// How long after a scan unload_models() is to be called, negative for never. On the same thread
+	[[nodiscard]] std::chrono::seconds unload_delay() const {
+		return unload_delay_;
+	}
+
 	// Called for every request, the one place where the config file is compared
 	[[nodiscard]] Preview preview(const std::string& username) const;
 
@@ -163,6 +173,8 @@ class Authenticator {
 	// Apply config_, the models are only loaded if their options changed
 	void load_settings();
 	void initialize_models(bool landmarks);
+	// The models and the OpenVINO context go, models_mutex_ has to be held
+	void drop_models();
 	// Load the config file if it was changed or the last try failed, false if it fails now
 	[[nodiscard]] bool load_if_needed(bool changed);
 	[[nodiscard]] Args parse_args(const std::vector<std::string>& args, bool limit_timeout) const;
@@ -188,6 +200,12 @@ class Authenticator {
 	std::optional<std::uint32_t> ui_uid_;
 
 	std::unique_ptr<FaceBackend> backend_;
+	// The models were dropped to save memory: the settings are in use all the same
+	bool unloaded_ = false;
+	// Set while unload_models() holds models_mutex_, read by preview() on the thread of the bus
+	std::atomic<bool> unloading_{false};
+	// Of the backend that was loaded last
+	std::size_t encoding_size_ = 0;
 #ifdef HOWDY_WITH_OPENVINO
 	std::unique_ptr<SpoofDetector> spoof_detector_;
 	std::unique_ptr<SpoofDetectorFlir> spoof_detector_flir_;
@@ -197,6 +215,7 @@ class Authenticator {
 	// Config values
 	bool use_cnn_ = false;
 	bool use_openvino_ = false;
+	std::chrono::seconds unload_delay_{-1};
 	double timeout_ = 4;
 	// Read by the thread of the bus while another one loads the config
 	std::atomic<std::chrono::seconds> start_cooldown_{std::chrono::seconds(2)};

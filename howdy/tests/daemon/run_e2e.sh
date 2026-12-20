@@ -270,6 +270,34 @@ E "missing device" NO_DEVICE
 start_daemon video.device_path=/etc/hostname video.recording_plugin=opencv
 E "a device that can not be opened" NO_DEVICE
 
+# unloads LABEL: the models are unloaded 5 s after the start and after the last of two scans
+unload_checks() {
+	sleep 7
+	E "$1 unload: genuine face, the models are loaded anew" SUCCESS
+	E "$1 unload: and again, they are still there" SUCCESS
+	sleep 7
+	if journalctl -n 1 > /dev/null 2>&1; then
+		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+		expect "$1 unload: at the start and after the scans" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 2
+	fi
+}
+
+echo "--- dlib, the models unloaded after a while"
+cp "$T/genuine.dat" "$MODEL"
+# With 0 they are gone right after the start and after every scan
+start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
+sleep 1
+E "dlib unload at once: genuine face" SUCCESS
+sleep 1
+E "dlib unload at once: and again" SUCCESS
+sleep 1
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib unload at once: at the start and after every scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 3
+fi
+start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
+unload_checks dlib
+
 if [ "$HAS_OPENVINO" = 1 ]; then
 	echo "--- OpenVINO CPU, liveness and anti-spoof disabled"
 	"$HOWDY_PYTHON" -I "$TEST_DIR/parity.py" "$WORK_DIR/pyhowdy" openvino "$IMG_DIR/2008_001009.jpg" > "$T/openvino.json"
@@ -304,6 +332,24 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	E "openvino genuine face, after the computer woke up" SUCCESS
 	kill "$LOGIND"
 	wait "$LOGIND" 2> /dev/null || true
+	# With unload_models_after the models are only there for a while after a scan
+	rss() { awk '/^VmRSS/ { print $2 }' "/proc/$DPID/status"; }
+	sleep 1
+	kept=$(rss)
+	UNLOAD=("${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU
+		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false
+		face_authentication.unload_models_after=5s)
+	start_daemon "${UNLOAD[@]}"
+	unload_checks openvino
+	unloaded=$(rss)
+	echo "Memory of the daemon: $kept kB with the models kept, $unloaded kB with them unloaded"
+	expect "openvino unload: the daemon holds less memory" "$([ "$unloaded" -lt "$kept" ] && echo yes || echo no)" yes
+	# A config that can not be loaded is taken back: the next request reads the file again
+	change_config "${UNLOAD[@]}" video.openvino_device=NOSUCHDEVICE
+	E "openvino unload: a device that does not exist" NOT_INITIALIZED
+	sleep 7
+	change_config "${UNLOAD[@]}"
+	E "openvino unload: the old config again" SUCCESS
 	# A face that does not move but has the noise of a camera is no nod and no shake, the stamp waits
 	# (the stamp waits for exactly one face, the picture shows two people)
 	"$HOWDY_PYTHON" -I "$TEST_DIR/crop_face.py" "$T/openvino.json" "$IMG_DIR/2008_001009.jpg" "$T/single.jpg"

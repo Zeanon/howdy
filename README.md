@@ -449,6 +449,8 @@ The first start compiles the models for your device. The result is cached in `op
 
 ## Configuration
 
+The authentication daemon keeps the models loaded between the authentications. With `unload_models_after = 30s` it unloads them once no scan has used them for that long (`0`: right after a scan), and loads them again for the next one.
+
 All options are documented in the comments of `config.ini`. An option that your config does not have, or a number or switch that can not be read, has the value of the default config, `howdy/assets/config/config.ini`, which is built into the programs; the one exception is `device_fps`, without which the frame rate of the camera is left alone. Of an option that is there twice the last line counts, the lists (`whitelist`, `blacklist`, `stamp_rules`) take all of them. Some highlights:
 
 | Section | Option | Description |
@@ -459,6 +461,7 @@ All options are documented in the comments of `config.ini`. An option that your 
 | `[face_authentication]` | `start_cooldown` | How long a caller without privileges has to wait after an authentication before it can start the next one (default `2s`, `0` for no limit). Root and the user of the daemon are not limited |
 | `[face_authentication]` | `use_cnn` | Use the more accurate dlib CNN detector instead of HOG. Needs a GPU to be fast. Ignored with OpenVINO. |
 | `[face_authentication]` | `use_openvino` | Use the OpenVINO backend |
+| `[face_authentication]` | `unload_models_after` | Unload the models (dlib or OpenVINO) this long after the last scan (default `-1`, never, `0` at once). Saves memory, the next authentication takes the time to load them again |
 | `[face_authentication]` | `use_anti_spoof`, `use_damo_flir`, `micromotion_detection`, `texture_detection`, `similarity_detection` | Liveness checks against photos and screens |
 | `[fingerprint]`, `[password]` | `enable` | Run a fingerprint or password prompt in parallel with the face scan |
 | `[video]` | `device_path` | The IR camera |

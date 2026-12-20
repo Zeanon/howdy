@@ -207,6 +207,7 @@ asyncio.run(common())
 
 print("--- authentication daemon")
 INTERFACE = object.__new__(auth_module.AuthenticationInterface)
+INTERFACE.unload_timer = None
 ServiceInterface.__init__(INTERFACE, "org.boltgolt.howdy.Authentication")
 METHODS = {m.name: m.fn for m in ServiceInterface._get_methods(INTERFACE)}
 
@@ -324,7 +325,9 @@ async def authentication():
 
 	# A user without a face model is answered at once, also while a scan runs, and is not made to wait
 	INTERFACE.authenticator = types.SimpleNamespace(
-		preview=lambda username: auth_module.Preview(False, False), start_cooldown=0
+		unload_after=-1,
+		preview=lambda username: auth_module.Preview(False, False),
+		start_cooldown=0,
 	)
 	INTERFACE.active_request = "running"
 	started = await as_caller(":daemon", "StartAuthentication", "root", [])
@@ -344,7 +347,9 @@ async def authentication():
 		"running",
 	)
 	INTERFACE.authenticator = types.SimpleNamespace(
-		preview=lambda username: auth_module.Preview(True, False), start_cooldown=0
+		unload_after=-1,
+		preview=lambda username: auth_module.Preview(True, False),
+		start_cooldown=0,
 	)
 	check(
 		"with a model the running scan makes the caller wait",
@@ -364,7 +369,9 @@ async def authentication():
 	nobody = pwd.getpwnam("nobody").pw_uid
 	INTERFACE.bus = Bus({":nobody": nobody})
 	INTERFACE.authenticator = types.SimpleNamespace(
-		preview=lambda username: auth_module.Preview(False, False), start_cooldown=60
+		unload_after=-1,
+		preview=lambda username: auth_module.Preview(False, False),
+		start_cooldown=60,
 	)
 	first = await as_caller(":nobody", "StartAuthentication", "nobody", [])
 	check("cooldown: the first request is accepted", isinstance(first, str), True)
@@ -385,6 +392,7 @@ async def authentication():
 		return auth_module.Preview(model[0], False)
 
 	INTERFACE.authenticator = types.SimpleNamespace(
+		unload_after=-1,
 		preview=preview,
 		start_cooldown=60,
 		authenticate=lambda *args: auth_module.HowdyStatus.Success,
@@ -573,11 +581,17 @@ except ImportError:
 		importlib.import_module("howdy.openvino_face")
 from howdy import openvino_face as reload_face  # noqa: E402
 
+# The daemon finds the module among the loaded ones, the patch above has taken it out again
+sys.modules[f"{auth_module.__package__}.openvino_face"] = reload_face
 
-def reloaded(use_openvino):
+
+def reloaded(use_openvino, unload_after=-1):
 	authenticator = object.__new__(auth_module.HowdyAuthenticator)
 	authenticator._models_lock = threading.Lock()
 	authenticator.use_openvino = use_openvino
+	authenticator.unload_after = unload_after
+	authenticator._unloaded = False
+	authenticator._camera_lock = threading.Lock()
 	authenticator.face_detector = authenticator.face_encoder = object()
 	authenticator.spoof_detector = authenticator.pose_predictor = object()
 	authenticator.spoof_detector_flir = authenticator.micromotion_detector = object()
@@ -605,6 +619,238 @@ check(
 	reloaded(True),
 	([("core", None), ("load", False)], None, None, None, False),
 )
+check(
+	"with unload_models_after = 0 the context is dropped, nothing is loaded",
+	reloaded(True, 0),
+	([("core", None)], None, None, None, True),
+)
+check(
+	"with unload_models_after the context is dropped, nothing is loaded",
+	reloaded(True, 30),
+	([("core", None)], None, None, None, True),
+)
+
+
+def loaded_again(use_openvino):
+	"""What a scan and the next request do with the option"""
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._models_lock = threading.Lock()
+	authenticator._camera_lock = threading.Lock()
+	authenticator.use_openvino = use_openvino
+	authenticator.unload_after = 30
+	authenticator._unloaded = False
+	authenticator._initialized = True
+	authenticator._config_loaded = b"in use"
+	authenticator.face_detector = None
+	events = []
+
+	def load(text):
+		events.append(("load", text))
+		authenticator._unloaded = False
+
+	authenticator._load = load
+	authenticator._settled_config_text = lambda: events.append("read") or b"changed"
+	original = reload_face.reset_core
+	reload_face.reset_core = lambda: events.append("core")
+	try:
+		authenticator.unload_models()
+		authenticator.unload_models()
+		authenticator._load_if_needed(False)
+		authenticator._load_if_needed(False)
+		authenticator.unload_models()
+		authenticator._load_if_needed(True)
+	finally:
+		reload_face.reset_core = original
+	return events
+
+
+check(
+	"unloaded once, loaded again with the config in use, a changed one is read",
+	loaded_again(True),
+	["core", ("load", b"in use"), "core", "read", ("load", b"changed")],
+)
+check(
+	"the models of dlib are unloaded too, a context of before is dropped",
+	loaded_again(False),
+	["core", ("load", b"in use"), "core", "read", ("load", b"changed")],
+)
+
+
+def cancelled_while_loading():
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._camera_lock = threading.Lock()
+	cancel = threading.Event()
+	authenticator._load_if_needed = lambda changed: cancel.set() or True
+	return authenticator.authenticate(
+		"nobody", [], cancel, types.SimpleNamespace(process_ended=lambda: False)
+	)
+
+
+check(
+	"cancelled while the models are loaded: the camera is not opened",
+	cancelled_while_loading(),
+	auth_module.HowdyStatus.Cancelled,
+)
+
+
+def expired_while_loading():
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._camera_lock = threading.Lock()
+	authenticator._load_if_needed = lambda changed: True
+	return authenticator.authenticate(
+		"nobody",
+		[],
+		threading.Event(),
+		types.SimpleNamespace(process_ended=lambda: False, time=time.monotonic()),
+	)
+
+
+def polled_after_loading(cancelled=False, ended=False):
+	"""The keepalive has run out during the load, a poll that waited is handled then,
+	with a cancel that waited too, a program that has ended meanwhile, or neither"""
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._camera_lock = threading.Lock()
+	authenticator._load_if_needed = lambda changed: True
+	authenticator._encoding_size = lambda: 128
+	authenticator._has_encodings = lambda username, sizes: False
+	timeout = types.SimpleNamespace(process_ended=lambda: False, time=time.monotonic())
+	cancel = threading.Event()
+
+	def handle_waiting():
+		timeout.time = time.monotonic() + 30
+		if ended:
+			timeout.process_ended = lambda: True
+		if cancelled:
+			cancel.set()
+
+	poll = threading.Timer(0.1, handle_waiting)
+	poll.start()
+	try:
+		return authenticator.authenticate("nobody", [], cancel, timeout)
+	finally:
+		poll.cancel()
+
+
+check(
+	"a poll that waited for the load still counts",
+	polled_after_loading(),
+	auth_module.HowdyStatus.NoEnrolledFaces,
+)
+check(
+	"a cancel that waited for the load counts too",
+	polled_after_loading(cancelled=True),
+	auth_module.HowdyStatus.Cancelled,
+)
+check(
+	"a program that ends during that wait gets no camera",
+	polled_after_loading(ended=True),
+	auth_module.HowdyStatus.Cancelled,
+)
+check(
+	"nobody asks any more after the load: the camera is not opened",
+	expired_while_loading(),
+	auth_module.HowdyStatus.KeepAliveTimeout,
+)
+
+
+def previewed_while_unloading():
+	"""Whether a request that comes while the models are unloaded sees a changed config"""
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._models_lock = threading.Lock()
+	authenticator._unloading = True
+	authenticator._initialized = True
+	authenticator._config_loaded = b"in use"
+	authenticator._config_text = lambda: b"in use"
+	authenticator._encoding_size = lambda: 128
+	authenticator._has_encodings = lambda username, sizes: True
+	authenticator._models_lock.acquire()
+	threading.Timer(0.1, authenticator._models_lock.release).start()
+	return authenticator.preview("nobody").config_changed
+
+
+check(
+	"a request while the models are unloaded sees no changed config",
+	previewed_while_unloading(),
+	False,
+)
+
+
+def failed_unload():
+	"""What is left when the models can not be dropped"""
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._models_lock = threading.Lock()
+	authenticator._camera_lock = threading.Lock()
+	authenticator.unload_after = 30
+	authenticator._unloaded = False
+	authenticator._initialized = True
+	authenticator._model_options = "options"
+
+	def drop():
+		raise RuntimeError("the context does not let go")
+
+	authenticator._drop_models = drop
+	try:
+		authenticator.unload_models()
+	except RuntimeError:
+		pass
+	return (
+		authenticator._unloading,
+		authenticator._initialized,
+		authenticator._model_options,
+		authenticator._models_lock.locked(),
+	)
+
+
+check(
+	"a failed unload: the next request loads anew",
+	failed_unload(),
+	(False, False, None, False),
+)
+
+
+def unload_timer():
+	"""The models go once no scan has used them for unload_models_after"""
+	interface = object.__new__(auth_module.AuthenticationInterface)
+	interface.unload_timer = None
+	interface.active_request = None
+	unloaded = []
+	interface.authenticator = types.SimpleNamespace(
+		unload_after=1, unload_models=lambda: unloaded.append(True)
+	)
+	interface.executor = types.SimpleNamespace(submit=lambda job: job())
+	interface._unload_later()
+	time.sleep(0.5)
+	# The next scan starts the time anew
+	interface._unload_later()
+	time.sleep(0.7)
+	before = len(unloaded)
+	# A job of an older timer that comes late does nothing
+	interface._unload_models()
+	early = len(unloaded)
+	time.sleep(0.8)
+	return before, early, len(unloaded)
+
+
+check("unloaded only after the time since the last scan", unload_timer(), (0, 0, 1))
+
+
+def unloads_after(delay):
+	"""How often the models go after a scan with this delay"""
+	interface = object.__new__(auth_module.AuthenticationInterface)
+	interface.unload_timer = None
+	interface.active_request = None
+	unloaded = []
+	interface.authenticator = types.SimpleNamespace(
+		unload_after=delay, unload_models=lambda: unloaded.append(True)
+	)
+	interface.executor = types.SimpleNamespace(submit=lambda job: job())
+	interface._unload_later()
+	time.sleep(0.2)
+	return len(unloaded)
+
+
+check("unload_models_after = 0: unloaded at once", unloads_after(0), 1)
+check("unload_models_after = -1: never unloaded", unloads_after(-1), 0)
 check(
 	"without OpenVINO nothing is dropped",
 	reloaded(False)[0],
@@ -2156,7 +2402,7 @@ def failed_authentication(used):
 	)
 	try:
 		status = daemon.authenticate(
-			"someone", [], threading.Event(), auth_module.Timeout(0)
+			"someone", [], threading.Event(), auth_module.Timeout(time.monotonic() + 60)
 		)
 	finally:
 		auth_module.VideoCapture = original

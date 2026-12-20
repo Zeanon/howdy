@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <malloc.h>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -173,6 +174,8 @@ void Authenticator::load_settings() {
 		model_options_.reset();
 		initialize_models(landmarks);
 		model_options_ = options;
+		encoding_size_ = backend_->encoding_size();
+		unloaded_ = false;
 	}
 
 	similarity_detector_.reset();
@@ -187,23 +190,36 @@ bool Authenticator::load_if_needed(bool changed) {
 		return true;
 	}
 	const std::lock_guard<std::mutex> lock(models_mutex_);
-	auto settled = settled_config(config_path_);
-	if (!settled.has_value()) {
-		log(LOG_WARNING, "The config file is empty, can not be read or is still being written");
-		// The settings in use stay, without models there are none
-		return backend_ != nullptr;
+	// Dropped to save memory: they are loaded with the settings in use, the file is not read for that
+	std::optional<std::pair<std::string, Config>> settled;
+	if (!unloaded_ || changed) {
+		settled = settled_config(config_path_);
+		if (!settled.has_value()) {
+			log(LOG_WARNING, "The config file is empty, can not be read or is still being written");
+			// The settings in use stay, without models there are none
+			if (!unloaded_) {
+				return backend_ != nullptr;
+			}
+		}
 	}
 
-	log(LOG_INFO, changed ? "Loading the changed config" : "Loading the config and the models anew");
+	if (settled.has_value()) {
+		log(LOG_INFO, changed ? "Loading the changed config" : "Loading the config and the models anew");
+	}
 	try {
-		config_ = std::move(settled->second);
+		if (settled.has_value()) {
+			config_ = std::move(settled->second);
+		}
 		load_settings();
-		config_text_ = std::move(settled->first);
+		if (settled.has_value()) {
+			config_text_ = std::move(settled->first);
+		}
 	} catch (const std::exception& exc) {
-		log(LOG_ERR, std::string("Could not load the changed config: ") + exc.what());
+		log(LOG_ERR, std::string(settled.has_value() ? "Could not load the changed config: " : "Could not load the models anew: ") + exc.what());
 		// Nothing is authenticated with half of it, the next request tries again
 		backend_.reset();
 		model_options_.reset();
+		unloaded_ = false;
 		return false;
 	}
 	return true;
@@ -214,6 +230,8 @@ void Authenticator::read_config() {
 
 	use_cnn_ = config_.get_bool(fa, "use_cnn");
 	use_openvino_ = config_.get_bool(fa, "use_openvino");
+	// A year is as good as never, far more would overflow the time it is waited for
+	unload_delay_ = std::chrono::seconds(std::clamp(str_to_seconds(config_.get_non_empty(fa, "unload_models_after")), -1LL, 365LL * 24 * 3600));
 	timeout_ = static_cast<double>(str_to_seconds(config_.get_non_empty(fa, "timeout")));
 	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get_non_empty(fa, "start_cooldown"))));
 	const double certainty = config_.get_float(fa, "certainty");
@@ -365,6 +383,13 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	if (!load_if_needed(control.config_changed)) {
 		return Status::NotInitialized;
 	}
+	// Loading takes its time: nobody may want the result any more
+	if (control.cancelled()) {
+		return Status::Cancelled;
+	}
+	if (control.keepalive_expired()) {
+		return Status::KeepAliveTimeout;
+	}
 
 	// Nothing to look for, neither the popup nor the camera are needed. preview() could not say that
 	// for a config that was not loaded yet
@@ -419,18 +444,16 @@ void Authenticator::reload_models() {
 	if (!use_openvino_) {
 		return;
 	}
+	// Nothing to make anew, the next authentication does
+	if (unload_delay_.count() >= 0) {
+		unload_models();
+		return;
+	}
 	const auto started = Clock::now();
 	{
 		const std::lock_guard<std::mutex> lock(models_mutex_);
 		log(LOG_INFO, "The computer has woken up, the OpenVINO context and the models are loaded anew");
-		backend_.reset();
-#ifdef HOWDY_WITH_OPENVINO
-		spoof_detector_.reset();
-		spoof_detector_flir_.reset();
-		// Only now: no model is alive any more
-		reset_openvino_core();
-#endif
-		model_options_.reset();
+		drop_models();
 	}
 	// Without models the last try has failed, so this loads them. If it fails the next request tries again
 	if (load_if_needed(false)) {
@@ -438,6 +461,36 @@ void Authenticator::reload_models() {
 	} else {
 		log(LOG_WARNING, "The models could not be loaded anew, the next request tries again");
 	}
+}
+
+void Authenticator::unload_models() {
+	if (unload_delay_.count() < 0 || unloaded_) {
+		return;
+	}
+	// Before the lock: preview() must not find it taken without the flag
+	unloading_ = true;
+	const ScopeExit unloading_done([this] { unloading_ = false; });
+	const std::lock_guard<std::mutex> lock(models_mutex_);
+	// After a load that has failed there are none, the next request reads the config file then
+	const bool loaded = backend_ != nullptr;
+	drop_models();
+	unloaded_ = loaded;
+	// What was freed goes back to the system, otherwise the process keeps most of it
+	malloc_trim(0);
+	if (loaded) {
+		log(LOG_INFO, "The models are unloaded");
+	}
+}
+
+void Authenticator::drop_models() {
+	backend_.reset();
+#ifdef HOWDY_WITH_OPENVINO
+	spoof_detector_.reset();
+	spoof_detector_flir_.reset();
+	// Only now: no model is alive any more
+	reset_openvino_core();
+#endif
+	model_options_.reset();
 }
 
 void Authenticator::discard_failed_models() {
@@ -477,7 +530,16 @@ void Authenticator::cleanup() {
 Preview Authenticator::preview(const std::string& username) const {
 	Preview result;
 	try {
-		const std::unique_lock<std::mutex> lock(models_mutex_, std::try_to_lock);
+		std::unique_lock<std::mutex> lock(models_mutex_, std::try_to_lock);
+		// Unloading is short and changes nothing of the config: waited for, not taken for a change of it
+		if (!lock.owns_lock()) {
+			if (unloading_) {
+				lock.lock();
+			} else {
+				// An unload may have ended between the two looks
+				static_cast<void>(lock.try_lock());
+			}
+		}
 		if (lock.owns_lock()) {
 			const auto text = file_text(config_path_);
 			result.config_changed = text.has_value() && text != config_text_;
@@ -485,8 +547,8 @@ Preview Authenticator::preview(const std::string& username) const {
 			// It is loaded right now, the authentication looks again
 			result.config_changed = true;
 		}
-		if (lock.owns_lock() && !result.config_changed && backend_) {
-			result.has_face_model = has_encodings(username, {backend_->encoding_size()});
+		if (lock.owns_lock() && !result.config_changed && (backend_ || unloaded_)) {
+			result.has_face_model = has_encodings(username, {encoding_size_});
 		} else {
 			// Which detector the authentication takes is not known yet, a model of either one counts
 			result.has_face_model = has_encodings(username, {DLIB_ENCODING_SIZE, OPENVINO_ENCODING_SIZE});
