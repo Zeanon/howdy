@@ -449,7 +449,7 @@ The first start compiles the models for your device. The result is cached in `op
 
 ## Configuration
 
-The authentication daemon keeps the models loaded between the authentications. With `unload_models_after = 30s` it unloads them once no scan has used them for that long (`0`: right after a scan), and loads them again for the next one.
+The authentication daemon loads the models at its start and keeps them loaded between the authentications. With `unload_models_after = 30s` it unloads them once no scan has used them for that long (`0`: right after a scan), loads them again for the next one and does not load them at its start.
 
 All options are documented in the comments of `config.ini`. An option that your config does not have, or a number or switch that can not be read, has the value of the default config, `howdy/assets/config/config.ini`, which is built into the programs; the one exception is `device_fps`, without which the frame rate of the camera is left alone. Of an option that is there twice the last line counts, the lists (`whitelist`, `blacklist`, `stamp_rules`) take all of them. Some highlights:
 

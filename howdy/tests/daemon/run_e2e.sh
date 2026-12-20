@@ -270,21 +270,20 @@ E "missing device" NO_DEVICE
 start_daemon video.device_path=/etc/hostname video.recording_plugin=opencv
 E "a device that can not be opened" NO_DEVICE
 
-# unloads LABEL: the models are unloaded 5 s after the start and after the last of two scans
+# unloads LABEL: two scans right after each other, the models are unloaded 5 s after the last one
 unload_checks() {
-	sleep 7
-	E "$1 unload: genuine face, the models are loaded anew" SUCCESS
+	E "$1 unload: genuine face, the models are loaded" SUCCESS
 	E "$1 unload: and again, they are still there" SUCCESS
 	sleep 7
 	if journalctl -n 1 > /dev/null 2>&1; then
 		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
-		expect "$1 unload: at the start and after the scans" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 2
+		expect "$1 unload: once after the scans" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
 	fi
 }
 
 echo "--- dlib, the models unloaded after a while"
 cp "$T/genuine.dat" "$MODEL"
-# With 0 they are gone right after the start and after every scan
+# With 0 they are gone right after every scan
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
 sleep 1
 E "dlib unload at once: genuine face" SUCCESS
@@ -293,7 +292,7 @@ E "dlib unload at once: and again" SUCCESS
 sleep 1
 if journalctl -n 1 > /dev/null 2>&1; then
 	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
-	expect "dlib unload at once: at the start and after every scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 3
+	expect "dlib unload at once: after every scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 2
 fi
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
 unload_checks dlib

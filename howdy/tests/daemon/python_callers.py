@@ -2064,6 +2064,17 @@ daemon.__dict__.update(
 )
 
 
+daemon._load(b"[face_authentication]\n", at_start=True)
+check("models that are kept are loaded at the start", len(loaded), 1)
+loaded.clear()
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\n", at_start=True)
+check("others are not loaded at the start", (loaded, daemon._unloaded), ([], True))
+check("the first request loads the models", (daemon._load_if_needed(False), len(loaded), daemon._unloaded), (True, 1, False))
+loaded.clear()
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False)
+
+
 def request():
 	"""What a request does with the config"""
 	return daemon._load_if_needed(daemon.preview("nobody-here").config_changed)

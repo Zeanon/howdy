@@ -152,10 +152,10 @@ Authenticator::Authenticator(PopupSink& popup)
 	: popup_(popup), config_path_((std::filesystem::path(paths::CONFIG_DIR) / "config.ini").string()),
 	  // Read before it is parsed, so that a change in between is seen at the next request
 	  config_text_(file_text(config_path_)), config_(config_path_) {
-	load_settings();
+	load_settings(true);
 }
 
-void Authenticator::load_settings() {
+void Authenticator::load_settings(bool at_start) {
 	if (config_.parse_error() != 0) {
 		log(LOG_WARNING, "Could not parse the config file completely, error at line " + std::to_string(config_.parse_error()));
 	}
@@ -170,7 +170,12 @@ void Authenticator::load_settings() {
 	// The nod rubber stamp needs the landmarks too
 	const bool landmarks = use_micromotion_detection_ || config_.get_bool("rubberstamps", "enabled");
 	const ModelOptions options{use_openvino_, use_cnn_, openvino_device_, use_anti_spoof_, use_damo_flir_, landmarks};
-	if (model_options_ != options) {
+	// Models that are not kept loaded anyway are left to the first authentication
+	if (at_start && unload_delay_.count() >= 0) {
+		// preview() has to know the size without a model
+		encoding_size_ = use_openvino_ ? OPENVINO_ENCODING_SIZE : DLIB_ENCODING_SIZE;
+		unloaded_ = true;
+	} else if (model_options_ != options) {
 		model_options_.reset();
 		initialize_models(landmarks);
 		model_options_ = options;
@@ -190,7 +195,7 @@ bool Authenticator::load_if_needed(bool changed) {
 		return true;
 	}
 	const std::lock_guard<std::mutex> lock(models_mutex_);
-	// Dropped to save memory: they are loaded with the settings in use, the file is not read for that
+	// Not loaded yet or dropped to save memory: they are loaded with the settings in use, the file is not read for that
 	std::optional<std::pair<std::string, Config>> settled;
 	if (!unloaded_ || changed) {
 		settled = settled_config(config_path_);
@@ -215,7 +220,7 @@ bool Authenticator::load_if_needed(bool changed) {
 			config_text_ = std::move(settled->first);
 		}
 	} catch (const std::exception& exc) {
-		log(LOG_ERR, std::string(settled.has_value() ? "Could not load the changed config: " : "Could not load the models anew: ") + exc.what());
+		log(LOG_ERR, std::string(settled.has_value() ? "Could not load the changed config: " : "Could not load the models: ") + exc.what());
 		// Nothing is authenticated with half of it, the next request tries again
 		backend_.reset();
 		model_options_.reset();

@@ -170,8 +170,9 @@ class Authenticator {
 	using ModelOptions = std::tuple<bool, bool, std::string, bool, bool, bool>;
 
 	void read_config();
-	// Apply config_, the models are only loaded if their options changed
-	void load_settings();
+	// Apply config_, the models are only loaded if their options changed. At the start of the daemon they are only
+	// loaded if they are kept loaded
+	void load_settings(bool at_start = false);
 	void initialize_models(bool landmarks);
 	// The models and the OpenVINO context go, models_mutex_ has to be held
 	void drop_models();
@@ -200,7 +201,7 @@ class Authenticator {
 	std::optional<std::uint32_t> ui_uid_;
 
 	std::unique_ptr<FaceBackend> backend_;
-	// The models were dropped to save memory: the settings are in use all the same
+	// The models are not loaded yet or were dropped to save memory: the settings are in use all the same
 	bool unloaded_ = false;
 	// Set while unload_models() holds models_mutex_, read by preview() on the thread of the bus
 	std::atomic<bool> unloading_{false};

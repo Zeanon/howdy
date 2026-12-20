@@ -158,11 +158,12 @@ class HowdyAuthenticator:
 		self._models_lock = threading.Lock()
 		self._config_loaded = None
 		self._model_options = None
-		# The models were dropped to save memory: the settings are in use all the same
+		# The models are not loaded yet or were dropped to save memory: the settings
+		# are in use all the same
 		self._unloaded = False
 		# Read before it is parsed, so that a change in between is seen at the next
 		# request
-		self._load(self._config_text())
+		self._load(self._config_text(), at_start=True)
 
 	@staticmethod
 	def _config_text():
@@ -184,8 +185,9 @@ class HowdyAuthenticator:
 				return before
 		return None
 
-	def _load(self, text):
-		"""Apply the config, the models are only loaded if their options changed"""
+	def _load(self, text, at_start=False):
+		"""Apply the config, the models are only loaded if their options changed.
+		At the start of the daemon they are only loaded if they are kept loaded."""
 		self._initialized = False
 		self._read_config(text)
 		# Old snapshots go away even if no new ones are saved any more
@@ -201,7 +203,10 @@ class HowdyAuthenticator:
 			# The nod rubber stamp needs the landmarks
 			self.config.getboolean("rubberstamps", "enabled"),
 		)
-		if options != self._model_options:
+		# Models that are not kept loaded anyway are left to the first authentication
+		if at_start and self.unload_after >= 0:
+			self._unloaded = True
+		elif options != self._model_options:
 			self._model_options = None
 			self._initialize_models()
 			self._model_options = options
@@ -217,8 +222,8 @@ class HowdyAuthenticator:
 		if self._initialized and not self._unloaded and not changed:
 			return True
 		with self._models_lock:
-			# Dropped to save memory: they are loaded with the settings in use, the
-			# file is not read for that
+			# Not loaded yet or dropped to save memory: they are loaded with the
+			# settings in use, the file is not read for that
 			text = None
 			if changed or not self._unloaded:
 				text = self._settled_config_text()
@@ -244,7 +249,7 @@ class HowdyAuthenticator:
 			except (Exception, SystemExit):
 				syslog.syslog(
 					syslog.LOG_ERR,
-					"Could not load the models anew"
+					"Could not load the models"
 					if text is None
 					else "Could not load the changed config",
 				)
@@ -1180,10 +1185,9 @@ class AuthenticationInterface(ServiceInterface):
 			max_workers=1,
 			thread_name_prefix="howdy-auth",
 		)
-		# The models of the start count as used now
+		# Nothing is to be unloaded before the first request
 		self.unload_timer = None
 		self.unload_at = 0.0
-		self._unload_later()
 
 		self.lock = threading.Lock()
 		self.requests = {}
