@@ -5,6 +5,7 @@ import os
 import sys
 import errno
 import shutil
+import stat
 import subprocess
 import builtins
 
@@ -109,22 +110,45 @@ if os.geteuid() != 0:
 	print("\tsudo howdy " + " ".join(sys.argv[1:]))
 	sys.exit(1)
 
+def trusted_editor(candidate):
+	"""The path of an editor that only root can change, False if it can be changed by
+	others, None if there is none. The editor runs as root, and EDITOR is the
+	environment of the user."""
+	path = shutil.which(candidate)
+	if path is None:
+		return None
+	try:
+		info = os.stat(path)
+	except OSError:
+		return None
+	if not stat.S_ISREG(info.st_mode):
+		return False
+	if info.st_uid != 0 or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+		return False
+	return path
+
+
 # Determine the editor to use
 editor = None
 preferred_editor = os.environ.get("EDITOR")
-nano_path = shutil.which("nano")
-vi_path = shutil.which("vi")
 
-# Use the user preferred editor if available
+# Use the user preferred editor if it is an executable of root
 if preferred_editor:
-	if shutil.which(preferred_editor):
-		editor = preferred_editor
+	editor = trusted_editor(preferred_editor)
+	if editor is False:
+		print(
+			S(
+				"Ignoring EDITOR {}: it is not an executable of root, or others can change it."
+			).format(preferred_editor)
+		)
+	elif editor is None:
+		print(S("Ignoring EDITOR {}: could not find it.").format(preferred_editor))
 
 if not editor:
-	if nano_path:
-		editor = nano_path
-	elif vi_path:
-		editor = vi_path
+	for candidate in ("nano", "vi"):
+		editor = trusted_editor(candidate)
+		if editor:
+			break
 
 if editor:
 	editor_name = os.path.basename(editor)
