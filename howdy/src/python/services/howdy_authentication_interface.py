@@ -269,8 +269,10 @@ class HowdyAuthenticator:
 					else "Could not load the changed config",
 				)
 				syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
-				# Nothing is authenticated with half of it, the next request tries again
-				self._model_options = None
+				# Nothing is authenticated with half of it, the next request tries again. With
+				# OpenVINO the context goes too: it only knows the devices that were there when
+				# it was made, not one whose driver was loaded since
+				self._drop_models()
 				self._unloaded = False
 				return False
 			return True

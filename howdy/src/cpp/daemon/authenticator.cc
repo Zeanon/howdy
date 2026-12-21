@@ -234,9 +234,9 @@ bool Authenticator::load_if_needed(bool changed) {
 		}
 	} catch (const std::exception& exc) {
 		log(LOG_ERR, std::string(settled.has_value() ? "Could not load the changed config: " : "Could not load the models: ") + exc.what());
-		// Nothing is authenticated with half of it, the next request tries again
-		backend_.reset();
-		model_options_.reset();
+		// Nothing is authenticated with half of it, the next request tries again. With OpenVINO the context goes
+		// too: it only knows the devices that were there when it was made, not one whose driver was loaded since
+		drop_models();
 		unloaded_ = false;
 		return false;
 	}

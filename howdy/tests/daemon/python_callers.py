@@ -635,6 +635,34 @@ check(
 	reloaded(True, 30),
 	([("core", None)], None, None, None, True),
 )
+def failed_load():
+	"""What a load that fails leaves behind"""
+	authenticator = object.__new__(auth_module.HowdyAuthenticator)
+	authenticator._models_lock = threading.Lock()
+	authenticator._unloaded = True
+	authenticator._initialized = False
+	authenticator._config_loaded = b"in use"
+	authenticator.face_detector = None
+	events = []
+
+	def load(text):
+		raise RuntimeError("the device is not there")
+
+	authenticator._load = load
+	original = reload_face.reset_core
+	reload_face.reset_core = lambda: events.append("core")
+	try:
+		loaded = authenticator._load_if_needed(False)
+	finally:
+		reload_face.reset_core = original
+	return loaded, events
+
+
+check(
+	"after a failed load the context is dropped, the next one looks for the devices again",
+	failed_load(),
+	(False, ["core"]),
+)
 
 
 def loaded_again(use_openvino):
