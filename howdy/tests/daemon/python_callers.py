@@ -2072,6 +2072,52 @@ daemon._load(b"[face_authentication]\nunload_models_after = 30s\n", at_start=Tru
 check("others are not loaded at the start", (loaded, daemon._unloaded), ([], True))
 check("the first request loads the models", (daemon._load_if_needed(False), len(loaded), daemon._unloaded), (True, 1, False))
 loaded.clear()
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = true\n", at_start=True)
+check("with preload_models they are loaded at the start too", (len(loaded), daemon._unloaded), (1, False))
+loaded.clear()
+
+
+def failing_preload(config):
+	"""What is left of a start whose models can not be loaded"""
+
+	def fail():
+		# As _initialize_models() does for a model that can not be loaded
+		sys.exit(1)
+
+	load = daemon._initialize_models
+	daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False)
+	daemon.face_detector = None
+	daemon._initialize_models = fail
+	try:
+		daemon._load(config, at_start=True)
+	except SystemExit:
+		return "raised"
+	finally:
+		daemon._initialize_models = load
+	return daemon._initialized, daemon._unloaded
+
+
+check(
+	"a failed preload leaves the models to the first request",
+	failing_preload(b"[face_authentication]\nunload_models_after = 30s\npreload_models = true\n"),
+	(True, True),
+)
+check("models that are kept have to load at the start", failing_preload(b"[face_authentication]\n"), "raised")
+
+
+def unloads_after_start():
+	"""How often the models go after the start of the daemon, without any request"""
+	unloaded = []
+	stand_in = types.SimpleNamespace(unload_after=0, unload_models=lambda: unloaded.append(True))
+	with mock.patch.object(auth_module, "HowdyAuthenticator", lambda ui: stand_in):
+		interface = auth_module.AuthenticationInterface(None, None)
+	time.sleep(0.3)
+	interface.executor.shutdown()
+	return len(unloaded)
+
+
+check("preloaded models are unloaded without a request", unloads_after_start(), 1)
 daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False)
 
 

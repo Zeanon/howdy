@@ -204,13 +204,28 @@ class HowdyAuthenticator:
 			self.config.getboolean("rubberstamps", "enabled"),
 		)
 		# Models that are not kept loaded anyway are left to the first authentication
-		if at_start and self.unload_after >= 0:
+		if at_start and self.unload_after >= 0 and not self.preload_models:
 			self._unloaded = True
 		elif options != self._model_options:
 			self._model_options = None
-			self._initialize_models()
-			self._model_options = options
-			self._unloaded = False
+			try:
+				self._initialize_models()
+			# A model that can not be loaded ends with sys.exit()
+			except (Exception, SystemExit):
+				# Only a preload does without the models, what is kept loaded has to
+				# be there
+				if not at_start or self.unload_after < 0:
+					raise
+				syslog.syslog(
+					syslog.LOG_WARNING,
+					"Preloading the models failed, the first authentication tries again",
+				)
+				syslog.syslog(syslog.LOG_WARNING, traceback.format_exc())
+				self._drop_models()
+				self._unloaded = True
+			else:
+				self._model_options = options
+				self._unloaded = False
 		self._initialize_checks()
 
 		self._config_loaded = text
@@ -318,6 +333,9 @@ class HowdyAuthenticator:
 		)
 		# A year is as good as never, far more would overflow the timer
 		self.unload_after = max(-1, min(unload_after, 365 * 24 * 3600))
+		self.preload_models = self.config.getboolean(
+			"face_authentication", "preload_models"
+		)
 		self.timeout = str_to_seconds(
 			get_non_empty(self.config, "face_authentication", "timeout")
 		)
@@ -1185,13 +1203,15 @@ class AuthenticationInterface(ServiceInterface):
 			max_workers=1,
 			thread_name_prefix="howdy-auth",
 		)
-		# Nothing is to be unloaded before the first request
 		self.unload_timer = None
 		self.unload_at = 0.0
 
 		self.lock = threading.Lock()
 		self.requests = {}
 		self.active_request = None
+		# Models preloaded at the start go like those of a scan, without any there is
+		# nothing to unload
+		self._unload_later()
 		self.cooldown_until = {}
 		self.busy_callers = set()
 		# Between the computer going to sleep and being awake again

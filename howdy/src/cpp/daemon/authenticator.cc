@@ -170,17 +170,30 @@ void Authenticator::load_settings(bool at_start) {
 	// The nod rubber stamp needs the landmarks too
 	const bool landmarks = use_micromotion_detection_ || config_.get_bool("rubberstamps", "enabled");
 	const ModelOptions options{use_openvino_, use_cnn_, openvino_device_, use_anti_spoof_, use_damo_flir_, landmarks};
-	// Models that are not kept loaded anyway are left to the first authentication
-	if (at_start && unload_delay_.count() >= 0) {
-		// preview() has to know the size without a model
+	// Models that are not kept loaded anyway are left to the first authentication, without them
+	// preview() has to know the size all the same
+	const auto leave_models_to_first_use = [this] {
 		encoding_size_ = use_openvino_ ? OPENVINO_ENCODING_SIZE : DLIB_ENCODING_SIZE;
 		unloaded_ = true;
+	};
+	if (at_start && unload_delay_.count() >= 0 && !preload_models_) {
+		leave_models_to_first_use();
 	} else if (model_options_ != options) {
 		model_options_.reset();
-		initialize_models(landmarks);
-		model_options_ = options;
-		encoding_size_ = backend_->encoding_size();
-		unloaded_ = false;
+		try {
+			initialize_models(landmarks);
+			model_options_ = options;
+			encoding_size_ = backend_->encoding_size();
+			unloaded_ = false;
+		} catch (const std::exception& exc) {
+			// Only a preload does without the models, what is kept loaded has to be there
+			if (!at_start || unload_delay_.count() < 0) {
+				throw;
+			}
+			log(LOG_WARNING, std::string("Preloading the models failed, the first authentication tries again: ") + exc.what());
+			drop_models();
+			leave_models_to_first_use();
+		}
 	}
 
 	similarity_detector_.reset();
@@ -237,6 +250,7 @@ void Authenticator::read_config() {
 	use_openvino_ = config_.get_bool(fa, "use_openvino");
 	// A year is as good as never, far more would overflow the time it is waited for
 	unload_delay_ = std::chrono::seconds(std::clamp(str_to_seconds(config_.get_non_empty(fa, "unload_models_after")), -1LL, 365LL * 24 * 3600));
+	preload_models_ = config_.get_bool(fa, "preload_models");
 	timeout_ = static_cast<double>(str_to_seconds(config_.get_non_empty(fa, "timeout")));
 	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get_non_empty(fa, "start_cooldown"))));
 	const double certainty = config_.get_float(fa, "certainty");

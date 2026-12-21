@@ -217,6 +217,7 @@ class Authenticator {
 	bool use_cnn_ = false;
 	bool use_openvino_ = false;
 	std::chrono::seconds unload_delay_{-1};
+	bool preload_models_ = false;
 	double timeout_ = 4;
 	// Read by the thread of the bus while another one loads the config
 	std::atomic<std::chrono::seconds> start_cooldown_{std::chrono::seconds(2)};

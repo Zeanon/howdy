@@ -296,6 +296,14 @@ if journalctl -n 1 > /dev/null 2>&1; then
 fi
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
 unload_checks dlib
+# With preload_models they are loaded at the start and go again after the time, without any scan
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=3s face_authentication.preload_models=true
+sleep 6
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib preload: unloaded without a scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
+fi
+E "dlib preload: a face after that" SUCCESS
 
 if [ "$HAS_OPENVINO" = 1 ]; then
 	echo "--- OpenVINO CPU, liveness and anti-spoof disabled"
@@ -304,6 +312,15 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU \
 		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false
 	E "openvino genuine face" SUCCESS
+	# A preload that fails only leaves the models to the first request, the daemon starts
+	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=NOSUCHDEVICE \
+		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false \
+		face_authentication.unload_models_after=30s face_authentication.preload_models=true
+	E "openvino preload: a device that does not exist" NOT_INITIALIZED
+	if journalctl -n 1 > /dev/null 2>&1; then
+		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+		expect_contains "openvino preload: the failure is logged" "$daemon_log" "Preloading the models failed"
+	fi
 	# The OpenVINO context and the models are made anew when the computer wakes up: a GPU can lose what was
 	# loaded onto it while it sleeps
 	start_background "$HOWDY_PYTHON" -I "$TEST_DIR/fake_logind1.py"
