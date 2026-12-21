@@ -254,10 +254,16 @@ void AuthenticationService::worker_loop() {
 	std::optional<Clock::time_point> unload_at;
 	const auto unload_later = [this, &unload_at] {
 		const auto delay = authenticator_.unload_delay();
-		unload_at = delay.count() >= 0 ? std::optional(Clock::now() + delay) : std::nullopt;
+		// A scan within preload_for does not end that time early
+		const auto kept_until = authenticator_.preload_until();
+		unload_at = delay.count() >= 0 && kept_until != Clock::time_point::max() ? std::optional(std::max<Clock::time_point>(Clock::now() + delay, kept_until)) : std::nullopt;
 	};
-	// Models preloaded at the start go like those of a scan, without any there is nothing to unload
+	// Models preloaded at the start go after preload_for, without it like those of a scan. Without any there is
+	// nothing to unload
 	unload_later();
+	if (unload_at.has_value() && authenticator_.preload_until() != Clock::time_point{}) {
+		unload_at = authenticator_.preload_until();
+	}
 	for (;;) {
 		std::shared_ptr<Request> request;
 		std::string request_id;

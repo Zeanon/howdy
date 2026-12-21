@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -148,10 +150,32 @@ bool has_encodings(const std::string& username, std::initializer_list<std::size_
 
 } // namespace
 
+namespace {
+
+// systemd keeps the directory of the unit over a restart and removes it at the next boot: without the file in it
+// this is the first start since then. The file is made before the models are loaded, a start that does not get
+// through that is not repeated with them
+bool first_start_since_boot() {
+	const char* directory = std::getenv("RUNTIME_DIRECTORY"); // NOLINT(concurrency-mt-unsafe): nothing changes the environment
+	if (directory == nullptr) {
+		return false;
+	}
+	const auto marker = std::filesystem::path(directory) / "started";
+	std::error_code ec;
+	if (std::filesystem::exists(marker, ec) || ec) {
+		return false;
+	}
+	// Without the file every restart would be taken for the first start
+	return std::ofstream(marker).good();
+}
+
+} // namespace
+
 Authenticator::Authenticator(PopupSink& popup)
 	: popup_(popup), config_path_((std::filesystem::path(paths::CONFIG_DIR) / "config.ini").string()),
 	  // Read before it is parsed, so that a change in between is seen at the next request
 	  config_text_(file_text(config_path_)), config_(config_path_) {
+	first_start_ = first_start_since_boot();
 	load_settings(true);
 }
 
@@ -176,7 +200,7 @@ void Authenticator::load_settings(bool at_start) {
 		encoding_size_ = use_openvino_ ? OPENVINO_ENCODING_SIZE : DLIB_ENCODING_SIZE;
 		unloaded_ = true;
 	};
-	if (at_start && unload_delay_.count() >= 0 && !preload_models_) {
+	if (at_start && unload_delay_.count() >= 0 && !preload_always_ && !(first_start_ && preload_at_boot_)) {
 		leave_models_to_first_use();
 	} else if (model_options_ != options) {
 		model_options_.reset();
@@ -185,6 +209,9 @@ void Authenticator::load_settings(bool at_start) {
 			model_options_ = options;
 			encoding_size_ = backend_->encoding_size();
 			unloaded_ = false;
+			if (at_start && preload_for_.has_value()) {
+				preload_until_ = preload_for_->count() < 0 ? Clock::time_point::max() : Clock::now() + *preload_for_;
+			}
 		} catch (const std::exception& exc) {
 			// Only a preload does without the models, what is kept loaded has to be there
 			if (!at_start || unload_delay_.count() < 0) {
@@ -250,7 +277,22 @@ void Authenticator::read_config() {
 	use_openvino_ = config_.get_bool(fa, "use_openvino");
 	// A year is as good as never, far more would overflow the time it is waited for
 	unload_delay_ = std::chrono::seconds(std::clamp(str_to_seconds(config_.get_non_empty(fa, "unload_models_after")), -1LL, 365LL * 24 * 3600));
-	preload_models_ = config_.get_bool(fa, "preload_models");
+	const auto preload = to_upper(config_.get(fa, "preload_models"));
+	preload_at_boot_ = preload != "NEVER";
+	preload_always_ = preload == "ALWAYS";
+	const auto preload_for = config_.get(fa, "preload_for");
+	preload_for_.reset();
+	// -1 alone is until the first authentication, another negative time is a mistake and counts as none
+	// A time that can not be read is one too: the option is only about the preload, it does not stop the daemon
+	if (!preload_for.empty()) {
+		try {
+			if (const long long seconds = str_to_seconds(preload_for); seconds >= -1) {
+				preload_for_ = std::chrono::seconds(std::min(seconds, 365LL * 24 * 3600));
+			}
+		} catch (const std::exception& exc) {
+			log(LOG_WARNING, std::string("preload_for is ignored: ") + exc.what());
+		}
+	}
 	timeout_ = static_cast<double>(str_to_seconds(config_.get_non_empty(fa, "timeout")));
 	start_cooldown_ = std::chrono::seconds(std::max(0LL, str_to_seconds(config_.get_non_empty(fa, "start_cooldown"))));
 	const double certainty = config_.get_float(fa, "certainty");
@@ -303,6 +345,7 @@ void Authenticator::read_config() {
 }
 
 void Authenticator::initialize_models(bool landmarks) {
+	const auto started = Clock::now();
 	// The old ones go first, both at once could be too much for a GPU
 	backend_.reset();
 #ifdef HOWDY_WITH_OPENVINO
@@ -356,6 +399,10 @@ void Authenticator::initialize_models(bool landmarks) {
 			throw;
 		}
 	}
+	// Only reached when they are all there
+	log(LOG_INFO, std::format(
+					  "Loading the models took {:.2f}s ({})", std::chrono::duration<double>(Clock::now() - started).count(),
+					  use_openvino_ ? "OpenVINO, device " + openvino_device_ : std::string(use_cnn_ ? "dlib CNN" : "dlib HOG")));
 }
 
 Authenticator::Args Authenticator::parse_args(const std::vector<std::string>& args, bool limit_timeout) const {
@@ -445,6 +492,10 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 			return Status::NoDevice;
 		}
 		control.camera_open.store(true);
+		// preload_for = -1: that was the authentication the models were kept for
+		if (preload_until_ == Clock::time_point::max()) {
+			preload_until_ = {};
+		}
 
 		status = run(username, parsed, control);
 	} catch (const std::exception& exc) {
@@ -464,8 +515,8 @@ void Authenticator::reload_models() {
 	if (!use_openvino_) {
 		return;
 	}
-	// Nothing to make anew, the next authentication does
-	if (unload_delay_.count() >= 0) {
+	// Nothing to make anew, the next authentication does. Unless the models of the start are still to be kept
+	if (unload_delay_.count() >= 0 && Clock::now() >= preload_until_) {
 		unload_models();
 		return;
 	}

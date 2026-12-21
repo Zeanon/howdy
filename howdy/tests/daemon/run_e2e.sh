@@ -307,14 +307,64 @@ if journalctl -n 1 > /dev/null 2>&1; then
 fi
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
 unload_checks dlib
-# With preload_models they are loaded at the start and go again after the time, without any scan
-start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=3s face_authentication.preload_models=true
+# With preload_models = always they are loaded at the start and go again after the time, without any scan
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=3s face_authentication.preload_models=always
 sleep 6
 if journalctl -n 1 > /dev/null 2>&1; then
 	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
 	expect "dlib preload: unloaded without a scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
 fi
 E "dlib preload: a face after that" SUCCESS
+# A preload_for shorter than unload_models_after counts too
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=60s face_authentication.preload_models=always \
+	face_authentication.preload_for=2s
+sleep 5
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib short preload_for: unloaded after it" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
+fi
+# preload_for keeps them longer than unload_models_after
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=1s face_authentication.preload_models=always \
+	face_authentication.preload_for=8s
+sleep 4
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib preload_for: still loaded" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 0
+	sleep 7
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib preload_for: unloaded after that" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
+fi
+# With preload_for = -1 they are kept until the first authentication, after that as usual
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=1s face_authentication.preload_models=always \
+	face_authentication.preload_for=-1
+sleep 4
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib preload_for -1: kept without a scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 0
+fi
+E "dlib preload_for -1: a face" SUCCESS
+sleep 4
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "dlib preload_for -1: unloaded after the first scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
+fi
+# A preload_for that can not be read does not stop the daemon
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=60s "face_authentication.preload_for=10 mn"
+E "dlib unreadable preload_for: a face" SUCCESS
+# The first start since the boot (the directory of the unit is still empty) loads them without the option
+mkdir -p "$T/runtime"
+rm -f "$T/runtime/started"
+export RUNTIME_DIRECTORY="$T/runtime"
+for start in first second; do
+	start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=3s
+	sleep 1
+	if journalctl -n 1 > /dev/null 2>&1; then
+		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+		expect "dlib $start start since the boot: loads" "$(grep -c 'Loading the models took' <<< "$daemon_log")" "$([ "$start" = first ] && echo 1 || echo 0)"
+	fi
+done
+unset RUNTIME_DIRECTORY
+expect "the first start is noted" "$([ -f "$T/runtime/started" ] && echo yes || echo no)" yes
 start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=0
 id=$(call StartAuthentication sas "$USER_NAME" 0 | cut -d'"' -f2)
 expect "while the models are loaded" "$(call GetResult s "$id")" 's "LOADING"'
@@ -329,7 +379,7 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 	# A preload that fails only leaves the models to the first request, the daemon starts
 	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=NOSUCHDEVICE \
 		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false \
-		face_authentication.unload_models_after=30s face_authentication.preload_models=true
+		face_authentication.unload_models_after=30s face_authentication.preload_models=always
 	E "openvino preload: a device that does not exist" NOT_INITIALIZED
 	if journalctl -n 1 > /dev/null 2>&1; then
 		daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
@@ -360,6 +410,22 @@ if [ "$HAS_OPENVINO" = 1 ]; then
 		sleep 2
 	fi
 	E "openvino genuine face, after the computer woke up" SUCCESS
+	# Within preload_for the models of the start are loaded anew, not only dropped
+	start_daemon "${NOLIVE[@]}" face_authentication.use_openvino=true video.openvino_device=CPU \
+		face_authentication.use_anti_spoof=false face_authentication.use_damo_flir=false \
+		face_authentication.unload_models_after=30s face_authentication.preload_models=always face_authentication.preload_for=-1
+	sleep 0.5
+	logind Sleep b true > /dev/null
+	sleep 1
+	logind Sleep b false > /dev/null
+	if journalctl -n 1 > /dev/null 2>&1; then
+		for _ in $(seq 100); do
+			daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+			[[ "$daemon_log" == *"The models are ready again after "* ]] && break
+			sleep 0.2
+		done
+		expect_contains "awake within preload_for: loaded anew" "$daemon_log" "The models are ready again after "
+	fi
 	kill "$LOGIND"
 	wait "$LOGIND" 2> /dev/null || true
 	# With unload_models_after the models are only there for a while after a scan

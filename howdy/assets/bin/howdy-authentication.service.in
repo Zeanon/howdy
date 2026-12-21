@@ -61,6 +61,11 @@ ReadWritePaths=-@openvino_cache_dir@
 CapabilityBoundingSet=
 AmbientCapabilities=
 
+# Kept over a restart and gone at the next boot: the daemon loads the models at its first start since then
+RuntimeDirectory=howdy-authentication
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
 PrivateTmp=yes
 PrivateIPC=yes
 PrivateNetwork=yes

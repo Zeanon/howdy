@@ -149,6 +149,11 @@ class Authenticator {
 	// loads them again. Nothing with -1. On the thread of authenticate()
 	void unload_models();
 
+	// Set by preload_for: models loaded at the start are unloaded then if no scan has used them, and not before
+	// with one. time_point::max(): not before a scan. Empty without preload_for. On the same thread
+	[[nodiscard]] Clock::time_point preload_until() const {
+		return preload_until_;
+	}
 	// How long after a scan unload_models() is to be called, negative for never. On the same thread
 	[[nodiscard]] std::chrono::seconds unload_delay() const {
 		return unload_delay_;
@@ -221,7 +226,15 @@ class Authenticator {
 	bool use_cnn_ = false;
 	bool use_openvino_ = false;
 	std::chrono::seconds unload_delay_{-1};
-	bool preload_models_ = false;
+	// preload_models: at which starts of the daemon models that are not kept are loaded
+	bool preload_at_boot_ = true;
+	bool preload_always_ = false;
+	// preload_for: how long those are kept, and until when. -1 and time_point::max(): until the first
+	// authentication. Without the option unload_models_after counts for them too
+	std::optional<std::chrono::seconds> preload_for_;
+	Clock::time_point preload_until_{};
+	// The first start of the daemon since the boot, preload_models = boot loads the models at it
+	bool first_start_ = false;
 	double timeout_ = 4;
 	// Read by the thread of the bus while another one loads the config
 	std::atomic<std::chrono::seconds> start_cooldown_{std::chrono::seconds(2)};

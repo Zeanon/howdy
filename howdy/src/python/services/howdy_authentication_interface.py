@@ -131,9 +131,31 @@ class Preview(NamedTuple):
 	config_changed: bool
 
 
+def first_start_since_boot():
+	"""systemd keeps the directory of the unit over a restart and removes it at the next
+	boot: without the file in it this is the first start since then. The file is made
+	before the models are loaded, a start that does not get through that is not repeated
+	with them"""
+	directory = os.environ.get("RUNTIME_DIRECTORY")
+	if not directory:
+		return False
+	try:
+		with open(os.path.join(directory, "started"), "x"):
+			return True
+	# It is there already, or can not be made: then every restart would be a first start
+	except OSError:
+		return False
+
+
 class HowdyAuthenticator:
 	# Set while unload_models() holds _models_lock
 	_unloading = False
+
+	# The first start of the daemon since the boot, preload_models = boot loads the models at it
+	_first_start = False
+	# Set by preload_for, a time.monotonic(): models loaded at the start are unloaded then if
+	# no scan has used them, and not before with one. inf: not before a scan, 0: not set
+	preload_until = 0.0
 
 	def __init__(self, auth_ui):
 		self._camera_lock = threading.Lock()
@@ -163,6 +185,7 @@ class HowdyAuthenticator:
 		self._unloaded = False
 		# Read before it is parsed, so that a change in between is seen at the next
 		# request
+		self._first_start = first_start_since_boot()
 		self._load(self._config_text(), at_start=True)
 
 	@staticmethod
@@ -204,7 +227,12 @@ class HowdyAuthenticator:
 			self.config.getboolean("rubberstamps", "enabled"),
 		)
 		# Models that are not kept loaded anyway are left to the first authentication
-		if at_start and self.unload_after >= 0 and not self.preload_models:
+		if (
+			at_start
+			and self.unload_after >= 0
+			and self.preload_models != "always"
+			and not (self._first_start and self.preload_models != "never")
+		):
 			self._unloaded = True
 		elif options != self._model_options:
 			self._model_options = None
@@ -226,6 +254,12 @@ class HowdyAuthenticator:
 			else:
 				self._model_options = options
 				self._unloaded = False
+				if at_start and self.preload_for is not None:
+					self.preload_until = (
+						float("inf")
+						if self.preload_for < 0
+						else time.monotonic() + self.preload_for
+					)
 		self._initialize_checks()
 
 		self._config_loaded = text
@@ -335,9 +369,22 @@ class HowdyAuthenticator:
 		)
 		# A year is as good as never, far more would overflow the timer
 		self.unload_after = max(-1, min(unload_after, 365 * 24 * 3600))
-		self.preload_models = self.config.getboolean(
-			"face_authentication", "preload_models"
+		self.preload_models = self.config.get(
+			"face_authentication", "preload_models", fallback="boot"
+		).lower()
+		preload_for = self.config.get(
+			"face_authentication", "preload_for", fallback=""
 		)
+		# -1 alone is until the first authentication, another negative time is a mistake
+		# and counts as none
+		# A time that can not be read is one too: the option is only about the preload, it
+		# does not stop the daemon
+		try:
+			seconds = str_to_seconds(preload_for) if preload_for else -2
+		except ValueError as exc:
+			syslog.syslog(syslog.LOG_WARNING, f"preload_for is ignored: {exc}")
+			seconds = -2
+		self.preload_for = min(seconds, 365 * 24 * 3600) if seconds >= -1 else None
 		self.timeout = str_to_seconds(
 			get_non_empty(self.config, "face_authentication", "timeout")
 		)
@@ -625,6 +672,9 @@ class HowdyAuthenticator:
 					syslog.syslog(syslog.LOG_ERR, exc.message)
 					return HowdyStatus.NoDevice
 				timeout.camera_open = True
+				# preload_for = -1: that was the authentication the models were kept for
+				if self.preload_until == float("inf"):
+					self.preload_until = 0.0
 
 				return self._authenticate(username, args, cancel_event, timeout)
 			except Exception:
@@ -718,7 +768,8 @@ class HowdyAuthenticator:
 		if not getattr(self, "use_openvino", False):
 			return
 		# Nothing to make anew, the next authentication does
-		if self.unload_after >= 0:
+		# Unless the models of the start are still to be kept
+		if self.unload_after >= 0 and time.monotonic() >= self.preload_until:
 			self.unload_models()
 			return
 		with self._models_lock:
@@ -1215,9 +1266,9 @@ class AuthenticationInterface(ServiceInterface):
 		self.lock = threading.Lock()
 		self.requests = {}
 		self.active_request = None
-		# Models preloaded at the start go like those of a scan, without any there is
-		# nothing to unload
-		self._unload_later()
+		# Models preloaded at the start go after preload_for, without it like those of a
+		# scan. Without any there is nothing to unload
+		self._unload_later(at_start=True)
 		self.cooldown_until = {}
 		self.busy_callers = set()
 		# Between the computer going to sleep and being awake again
@@ -1501,7 +1552,7 @@ class AuthenticationInterface(ServiceInterface):
 		# Now the computer can go to sleep
 		self.release_sleep_lock()
 
-	def _unload_later(self):
+	def _unload_later(self, at_start=False):
 		"""Unload the models once no scan has used them for unload_models_after"""
 		if self.unload_timer is not None:
 			self.unload_timer.cancel()
@@ -1509,6 +1560,12 @@ class AuthenticationInterface(ServiceInterface):
 		delay = self.authenticator.unload_after
 		if delay < 0:
 			return
+		# A scan within preload_for does not end that time early
+		preload_until = getattr(self.authenticator, "preload_until", 0.0)
+		if preload_until == float("inf"):
+			return
+		remaining = preload_until - time.monotonic()
+		delay = max(0, remaining) if at_start and preload_until else max(delay, remaining)
 		self.unload_at = time.monotonic() + delay
 		# On the thread of the scans
 		self.unload_timer = threading.Timer(

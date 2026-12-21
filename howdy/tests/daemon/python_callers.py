@@ -29,6 +29,7 @@ import subprocess
 import signal
 import sys
 import threading
+import tempfile
 import time
 import types
 from unittest import mock
@@ -591,11 +592,12 @@ from howdy import openvino_face as reload_face  # noqa: E402
 sys.modules[f"{auth_module.__package__}.openvino_face"] = reload_face
 
 
-def reloaded(use_openvino, unload_after=-1):
+def reloaded(use_openvino, unload_after=-1, preload_until=0.0):
 	authenticator = object.__new__(auth_module.HowdyAuthenticator)
 	authenticator._models_lock = threading.Lock()
 	authenticator.use_openvino = use_openvino
 	authenticator.unload_after = unload_after
+	authenticator.preload_until = preload_until
 	authenticator._unloaded = False
 	authenticator._camera_lock = threading.Lock()
 	authenticator.face_detector = authenticator.face_encoder = object()
@@ -635,6 +637,19 @@ check(
 	reloaded(True, 30),
 	([("core", None)], None, None, None, True),
 )
+for window, until in (("preload_for", time.monotonic() + 60), ("preload_for = -1", float("inf"))):
+	check(
+		f"within {window} the models are loaded anew after a wakeup",
+		reloaded(True, 30, until),
+		([("core", None), ("load", False)], None, None, None, False),
+	)
+check(
+	"once preload_for is over they are only dropped",
+	reloaded(True, 30, time.monotonic() - 1),
+	([("core", None)], None, None, None, True),
+)
+
+
 def failed_load():
 	"""What a load that fails leaves behind"""
 	authenticator = object.__new__(auth_module.HowdyAuthenticator)
@@ -2107,9 +2122,43 @@ check("others are not loaded at the start", (loaded, daemon._unloaded), ([], Tru
 check("the first request loads the models", (daemon._load_if_needed(False), len(loaded), daemon._unloaded), (True, 1, False))
 loaded.clear()
 daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False)
-daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = true\n", at_start=True)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = always\n", at_start=True)
 check("with preload_models they are loaded at the start too", (len(loaded), daemon._unloaded), (1, False))
 loaded.clear()
+
+
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False, _first_start=True)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\n", at_start=True)
+check("the first start since the boot loads them without preload_models", (len(loaded), daemon._unloaded), (1, False))
+loaded.clear()
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = Never\n", at_start=True)
+check("with preload_models = never not even the first start loads them", (loaded, daemon._unloaded), ([], True))
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False, preload_until=0.0)
+before = time.monotonic()
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_for = 10min\n", at_start=True)
+check("preload_for says until when they are kept", 599 < daemon.preload_until - before < 602, True)
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False, preload_until=0.0)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = always\npreload_for = -1\n", at_start=True)
+check("preload_for = -1 keeps them until the first authentication", daemon.preload_until, float("inf"))
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False, preload_until=0.0)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = always\npreload_for = -10min\n", at_start=True)
+check("another negative preload_for counts as none", (daemon.preload_for, daemon.preload_until), (None, 0.0))
+daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False, _unloaded=False, preload_until=0.0)
+daemon._load(b"[face_authentication]\nunload_models_after = 30s\npreload_models = always\npreload_for = 10 mn\n", at_start=True)
+check("so does one that can not be read, the daemon starts", (daemon.preload_for, daemon.preload_until), (None, 0.0))
+loaded.clear()
+del daemon._first_start
+
+with tempfile.TemporaryDirectory() as runtime_directory:
+	with mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime_directory}):
+		check(
+			"only one start since the boot is the first one",
+			[auth_module.first_start_since_boot() for _ in range(2)],
+			[True, False],
+		)
+	with mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": f"{runtime_directory}/gone"}):
+		check("without a place to note it no start is the first one", auth_module.first_start_since_boot(), False)
 
 
 def failing_preload(config):
@@ -2134,16 +2183,16 @@ def failing_preload(config):
 
 check(
 	"a failed preload leaves the models to the first request",
-	failing_preload(b"[face_authentication]\nunload_models_after = 30s\npreload_models = true\n"),
+	failing_preload(b"[face_authentication]\nunload_models_after = 30s\npreload_models = always\n"),
 	(True, True),
 )
 check("models that are kept have to load at the start", failing_preload(b"[face_authentication]\n"), "raised")
 
 
-def unloads_after_start():
+def unloads_after_start(**kept):
 	"""How often the models go after the start of the daemon, without any request"""
 	unloaded = []
-	stand_in = types.SimpleNamespace(unload_after=0, unload_models=lambda: unloaded.append(True))
+	stand_in = types.SimpleNamespace(unload_after=0, unload_models=lambda: unloaded.append(True), **kept)
 	with mock.patch.object(auth_module, "HowdyAuthenticator", lambda ui: stand_in):
 		interface = auth_module.AuthenticationInterface(None, None)
 	time.sleep(0.3)
@@ -2152,6 +2201,27 @@ def unloads_after_start():
 
 
 check("preloaded models are unloaded without a request", unloads_after_start(), 1)
+check("not while they are kept until the first authentication", unloads_after_start(preload_until=float("inf")), 0)
+
+
+def first_unload(at_start, **kept):
+	"""In how many seconds the models are to be unloaded, with unload_models_after = 30s"""
+	interface = object.__new__(auth_module.AuthenticationInterface)
+	interface.__dict__.update(
+		unload_timer=None,
+		authenticator=types.SimpleNamespace(unload_after=30, **kept),
+		executor=types.SimpleNamespace(submit=None),
+		_unload_models=None,
+	)
+	interface._unload_later(at_start=at_start)
+	interface.unload_timer.cancel()
+	return round(interface.unload_at - time.monotonic())
+
+
+check("a shorter preload_for counts at the start", first_unload(True, preload_until=time.monotonic() + 5), 5)
+check("after a scan within it unload_models_after counts", first_unload(False, preload_until=time.monotonic() + 5), 30)
+check("a longer one is not ended by a scan", first_unload(False, preload_until=time.monotonic() + 90), 90)
+check("without preload_for it is unload_models_after", first_unload(True, preload_until=0.0), 30)
 daemon.__dict__.update(_model_options=None, _config_loaded=None, _initialized=False)
 
 
