@@ -562,6 +562,26 @@ run env EDITOR="$T/bin/fake-editor" PATH="$T/bin:$PATH" unshare -r "$HOWDY" conf
 expect "config opens the editor" "$output" "Opening config.ini in fake-editor"
 expect "config was edited" "$(tail -1 "$T/etc/config.ini")" "# edited"
 expect "config leaves the services alone, they read it themselves" "$(cat "$T/systemctl.log")" ""
+# An editor that others can change is not run as root, EDITOR is the environment of the user
+cp "$T/bin/fake-editor" "$T/bin/open-editor"
+chmod 777 "$T/bin/open-editor"
+before=$(cksum < "$T/etc/config.ini")
+run env EDITOR="$T/bin/open-editor" PATH="$T/bin:$PATH" unshare -r "$HOWDY" config
+expect_contains "config ignores an editor that others can change" "$output" "Ignoring EDITOR $T/bin/open-editor: it is not an executable of root"
+expect "config did not run the editor that others can change" "$(cksum < "$T/etc/config.ini")" "$before"
+# An editor that is a link is started under the name of the link
+ln -s fake-editor "$T/bin/linked-editor"
+run env EDITOR="$T/bin/linked-editor" PATH="$T/bin:$PATH" unshare -r "$HOWDY" config
+expect "config shows the name of a linked editor" "$output" "Opening config.ini in linked-editor"
+before=$(cksum < "$T/etc/config.ini")
+mkdir -p "$T/open-dir"
+cp "$T/bin/fake-editor" "$T/open-dir/fake-editor"
+chmod 777 "$T/open-dir"
+run env EDITOR="$T/open-dir/fake-editor" PATH="$T/bin:$PATH" unshare -r "$HOWDY" config
+expect_contains "config ignores an editor in a directory that others can change" "$output" "Ignoring EDITOR $T/open-dir/fake-editor: it is not an executable of root"
+expect "config did not run the editor of that directory" "$(cksum < "$T/etc/config.ini")" "$before"
+run env EDITOR="$T/bin/not-there" PATH="$T/bin:$PATH" unshare -r "$HOWDY" config
+expect_contains "config says an editor was not found" "$output" "Ignoring EDITOR $T/bin/not-there: could not find it."
 
 # A named editor runs as the user: Kate directly, others through sudoedit, which is a
 # stand-in as well

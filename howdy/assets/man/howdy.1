@@ -20,7 +20,9 @@ refused and a new one asked for. With \fB\-y\fR or without a terminal the comman
 Remove all face models of a user.
 .TP
 \fBconfig\fR [EDITOR]
-Open the config file in the editor of $EDITOR, else in nano or vi. With EDITOR, for
+Open the config file in the editor of $EDITOR, else in nano or vi. This editor
+runs as root, so it is only used if root owns it and its directory and nobody
+else can change them. With EDITOR, for
 example \fBhowdy config kate\fR, in that one: run it without sudo then, the editor runs
 as your user. Kate and KWrite open the file directly and ask for the password when it is
 saved, for other editors

@@ -520,7 +520,7 @@ Use `howdy --help` or `man howdy` for the full list.
 |---------|-------------|
 | `add` | Add a new face model for a user |
 | `clear` | Remove all face models for a user |
-| `config` | Open the config file in `$EDITOR`, nano or vi. `howdy config EDITOR` opens it in that one, for example `howdy config kate`: run it without sudo, the editor runs as your user. Kate and KWrite open the file directly and ask for the password when you save, for other editors `sudoedit` writes the file back |
+| `config` | Open the config file in `$EDITOR`, nano or vi. The editor runs as root, so it is only used if root owns it and the directory it is in and nobody else can change them, an editor in your home directory for example is ignored with a message. `howdy config EDITOR` opens it in that one, for example `howdy config kate`: run it without sudo, the editor runs as your user. Kate and KWrite open the file directly and ask for the password when you save, for other editors `sudoedit` writes the file back |
 | `disable` | Disable or enable Howdy |
 | `gui` | Open the configuration window (also started as `howdy-gtk`). `--force-onboarding` starts the setup wizard. |
 | `list` | List all saved face models for a user |

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <iterator>
 #include <ranges>
@@ -36,6 +37,11 @@ std::string lower(std::string value) {
 	std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 	return value;
 }
+
+// The editor runs as root and EDITOR is the environment of the user, so only an executable that
+// root owns and nobody else can change is run. Empty if there is none, `untrusted` tells if it
+// was found but is not one of root.
+std::string trusted_editor(const std::string& candidate, bool& untrusted);
 
 // Look the program up in PATH, like shutil.which(). Empty if not found.
 std::string which(const std::string& program) {
@@ -258,6 +264,35 @@ int edit_with(const std::string& command) {
 	throw CliError(std::string("Failed to start sudoedit: ") + std::strerror(errno));
 }
 
+std::string trusted_editor(const std::string& candidate, bool& untrusted) {
+	untrusted = false;
+	std::string found = which(candidate);
+	if (found.empty()) {
+		return "";
+	}
+	// The editor is started under the name it was found with (a program can depend on its name,
+	// busybox as vi). The file it leads to and the directories of both must be of root alone: if
+	// others can change one, they could swap the file between this check and the start
+	std::error_code ec;
+	std::filesystem::path real = std::filesystem::canonical(found, ec);
+	if (ec) {
+		return "";
+	}
+	const auto only_root = [](const std::filesystem::path& path, bool file) {
+		struct stat info{};
+		if (stat(path.c_str(), &info) != 0) {
+			return false;
+		}
+		return (file ? S_ISREG(info.st_mode) : S_ISDIR(info.st_mode)) && info.st_uid == 0 && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+	};
+	const bool trusted = only_root(real, true) && only_root(real.parent_path(), false) && only_root(std::filesystem::path(found).parent_path(), false);
+	if (!trusted) {
+		untrusted = true;
+		return "";
+	}
+	return found;
+}
+
 } // namespace
 
 void elevate(const std::vector<std::string>& original_arguments) {
@@ -325,14 +360,22 @@ int run_config(const Options& options, const std::vector<std::string>& original_
 	// Determine the editor to use: the preferred one, nano or vi
 	std::string editor;
 	const char* preferred = std::getenv("EDITOR");
-	if (preferred != nullptr && !which(preferred).empty()) {
-		editor = preferred;
+	if (preferred != nullptr && *preferred != '\0') {
+		const std::string name = preferred;
+		bool untrusted = false;
+		editor = trusted_editor(name, untrusted);
+		if (untrusted) {
+			std::cout << std::vformat(S("Ignoring EDITOR {}: it is not an executable of root, or others can change it."), std::make_format_args(name)) << '\n';
+		} else if (editor.empty()) {
+			std::cout << std::vformat(S("Ignoring EDITOR {}: could not find it."), std::make_format_args(name)) << '\n';
+		}
 	}
-	if (editor.empty()) {
-		editor = which("nano");
-	}
-	if (editor.empty()) {
-		editor = which("vi");
+	for (const char* candidate : {"nano", "vi"}) {
+		if (!editor.empty()) {
+			break;
+		}
+		bool untrusted = false;
+		editor = trusted_editor(candidate, untrusted);
 	}
 
 	if (editor.empty()) {

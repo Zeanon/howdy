@@ -111,21 +111,30 @@ if os.geteuid() != 0:
 	sys.exit(1)
 
 def trusted_editor(candidate):
-	"""The path of an editor that only root can change, False if it can be changed by
-	others, None if there is none. The editor runs as root, and EDITOR is the
-	environment of the user."""
-	path = shutil.which(candidate)
-	if path is None:
+	"""The path of an editor that only root can change, False if others can change it
+	or the directory it lies in, None if there is none. The editor runs as root and
+	EDITOR is the environment of the user: a directory that others can change could
+	swap the file between this check and the start of the editor."""
+	found = shutil.which(candidate)
+	if found is None:
 		return None
-	try:
-		info = os.stat(path)
-	except OSError:
+	path = os.path.realpath(found)
+
+	def only_root(name, kind):
+		try:
+			info = os.stat(name)
+		except OSError:
+			return False
+		return kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+	if not os.path.exists(path):
 		return None
-	if not stat.S_ISREG(info.st_mode):
+	if not only_root(path, stat.S_ISREG):
 		return False
-	if info.st_uid != 0 or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+	if not only_root(os.path.dirname(path), stat.S_ISDIR) or not only_root(os.path.dirname(found), stat.S_ISDIR):
 		return False
-	return path
+	# Started under the name it was found with, a program can depend on its name (busybox)
+	return found
 
 
 # Determine the editor to use
