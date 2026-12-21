@@ -98,6 +98,10 @@ struct RequestControl {
 		keepalive_deadline.store((Clock::now() + duration).time_since_epoch().count());
 	}
 
+	// Set by the scan once the models are loaded and the camera is open. Until then GetResult says LOADING, the
+	// client asks the user to look into the camera only after that
+	mutable std::atomic<bool> camera_open{false};
+
 	// The program that has asked has ended. Also when its connection to the bus is still open, a
 	// process it has forked can hold it
 	[[nodiscard]] bool process_ended() const {

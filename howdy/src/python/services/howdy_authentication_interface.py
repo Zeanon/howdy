@@ -622,6 +622,7 @@ class HowdyAuthenticator:
 				except NoDeviceException as exc:
 					syslog.syslog(syslog.LOG_ERR, exc.message)
 					return HowdyStatus.NoDevice
+				timeout.camera_open = True
 
 				return self._authenticate(username, args, cancel_event, timeout)
 			except Exception:
@@ -1164,6 +1165,9 @@ class Timeout:
 		self.pidfd = None
 		# Its connection to the bus is gone (only for the log, the request is cancelled then)
 		self.connection_lost = False
+		# Set by the scan once the models are loaded and the camera is open. Until then
+		# GetResult says LOADING, the client asks the user to look into the camera only after that
+		self.camera_open = False
 
 	def process_ended(self):
 		"""The program that has asked has ended. Also when its connection to the bus is
@@ -1642,6 +1646,12 @@ class AuthenticationInterface(ServiceInterface):
 			# 	syslog.LOG_INFO,
 			# 	f"GetResult - request_id: {request_id}, object_id: {id(request)}",
 			# )
+			# Nobody scans yet: the models are being loaded or the camera is being opened
+			if (
+				request["status"] == HowdyStatus.Running
+				and not request["timeout"].camera_open
+			):
+				return "LOADING"
 			return str(request["status"])
 
 	@method()

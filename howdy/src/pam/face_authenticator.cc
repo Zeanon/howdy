@@ -458,12 +458,13 @@ void FaceAuthenticator::process_events(const std::function<void()>& on_scanning)
 		sd_bus_message_unref(reply);
 		sd_bus_error_free(&error);
 
-		if (status_text != "RUNNING" && status_text != "CANCELLING") {
+		// LOADING: the daemon loads its models or opens the camera, there is nothing to look into yet
+		if (status_text != "RUNNING" && status_text != "LOADING" && status_text != "CANCELLING") {
 			result_ = map_status(status_text.c_str());
 			return;
 		}
 
-		// A user without a face model is answered at once, only now it is known that the camera is used
+		// A user without a face model is answered at once, RUNNING says that the camera is open and in use
 		if (!scanning_notified_ && status_text == "RUNNING") {
 			scanning_notified_ = true;
 			if (on_scanning) {

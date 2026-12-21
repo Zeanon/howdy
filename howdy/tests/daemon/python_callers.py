@@ -252,6 +252,12 @@ async def authentication():
 
 	INTERFACE.requests["r1"] = request()
 	check(
+		"nothing is scanned yet",
+		await as_caller(":owner", "GetResult", "r1"),
+		"LOADING",
+	)
+	INTERFACE.requests["r1"]["timeout"].camera_open = True
+	check(
 		"owner sees the result",
 		await as_caller(":owner", "GetResult", "r1"),
 		str(auth_module.HowdyStatus.Running),

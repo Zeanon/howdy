@@ -571,6 +571,7 @@ int AuthenticationService::method_get_result(sd_bus_message* message, void* user
 	}
 
 	Status status = Status::Error;
+	bool loading = false;
 	{
 		const std::lock_guard<std::mutex> lock(self->mutex_);
 		const auto it = self->requests_.find(request_id);
@@ -580,10 +581,12 @@ int AuthenticationService::method_get_result(sd_bus_message* message, void* user
 		}
 		it->second->control.extend_keepalive(KEEPALIVE_EXTENSION);
 		status = it->second->status;
+		loading = status == Status::Running && !it->second->control.camera_open.load();
 	}
 
 	// syslog(LOG_DEBUG, "GetResult - request_id: %s, status: %s", request_id, to_string(status));
-	return sd_bus_reply_method_return(message, "s", to_string(status));
+	// Nobody scans yet: the models are being loaded or the camera is being opened
+	return sd_bus_reply_method_return(message, "s", loading ? "LOADING" : to_string(status));
 }
 
 int AuthenticationService::method_cancel(sd_bus_message* message, void* userdata, sd_bus_error* /*ret_error*/) {

@@ -1228,16 +1228,19 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	 * enrolled fingerprints and a reader are there), only what can be used is announced. Each method is
 	 * waited for on its own, until AVAILABILITY_WAIT after the start, so that a slow method holds back only
 	 * the messages that come after its own. A method that does not answer in time is not announced: the
-	 * face waits for a daemon that is still starting (after a restart, say), and a user without a face
-	 * model would be told to look into the camera before the daemon says that there is nothing to look for.
-	 * The notices of a method come when it answers, so a slow one is announced then.
+	 * face waits for a daemon that is still starting (after a restart, say) or loading its models, and a user
+	 * without a face model would be told to look into the camera before the daemon says that there is nothing
+	 * to look for.
+	 * The notices of a method come when it answers, so a slow one is announced then. Without detection_notice
+	 * the start message names a slow face then.
 	 */
 	bool method_available(bool enabled, const Availability& state) {
 		return wait_for_answer(enabled, state, true) == Availability::Available;
 	}
 
 	void print_init_message() {
-		const bool face_available = method_available(face_auth, face_availability);
+		const auto face_state = wait_for_answer(face_auth, face_availability, true);
+		const bool face_available = face_state == Availability::Available;
 		const bool fingerprint_available = method_available(fingerprint, fingerprint_availability);
 		// The wait ends when the authentication is done, a method that did not answer is not announced then
 		if (terminate || confirmation_type != ConfirmationType::Unset) {
@@ -1248,6 +1251,12 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 		} else if (fingerprint_available) {
 			conv_function(PAM_TEXT_INFO, S("Place your finger on the fingerprint reader"));
 		} else if (face_available) {
+			conv_function(PAM_TEXT_INFO, S("Look directly into the camera"));
+		}
+		// The face answers only once its models are loaded and its camera is open. Without the detection
+		// notices nothing else names it when that takes longer
+		if (face_state == Availability::Unknown && !detection_notice && wait_for_answer(face_auth, face_availability, false) == Availability::Available &&
+			!terminate && confirmation_type == ConfirmationType::Unset) {
 			conv_function(PAM_TEXT_INFO, S("Look directly into the camera"));
 		}
 	}

@@ -106,12 +106,23 @@ E "foreign face" TIMEOUT
 USER_NAME=nosuchuser E "unknown user" "Call failed: Unknown user"
 NOPOLL=4 E "client stops polling" KEEPALIVE_TIMEOUT timeout=0
 
+# The result of a request once it is scanned: LOADING before that
+scanning() {
+	local result=""
+	for _ in $(seq 300); do
+		result=$(call GetResult s "$1") || true
+		[ "$result" = 's "LOADING"' ] || break
+		sleep 0.1
+	done
+	echo "$result"
+}
+
 echo "--- busy / cancel / clear"
 id=$(call StartAuthentication sas "$USER_NAME" 1 timeout=0 | cut -d'"' -f2)
 expect "second start while running" "$(call StartAuthentication sas "$USER_NAME" 0)" "Call failed: An authentication is already running"
 USER_NAME=nobody E "a user without a model is answered while a scan is running" NO_ENROLLED_FACE
 sleep 0.5
-expect "running" "$(call GetResult s "$id")" 's "RUNNING"'
+expect "running" "$(scanning "$id")" 's "RUNNING"'
 expect "cancel" "$(call CancelAuthentication s "$id")" "b true"
 # The daemon says CANCELLING until the scan has ended, that takes longer on a slow computer: waited for up to 10 seconds
 for _ in $(seq 100); do
@@ -148,13 +159,13 @@ poll_while_running() {
 	local result=""
 	for _ in $(seq 60); do
 		result=$(call GetResult s "$1") || true
-		[ "$result" = 's "RUNNING"' ] || [ "$result" = 's "CANCELLING"' ] || break
+		[ "$result" = 's "RUNNING"' ] || [ "$result" = 's "LOADING"' ] || [ "$result" = 's "CANCELLING"' ] || break
 		sleep 0.1
 	done
 	echo "$result"
 }
 sleep 0.2
-expect "a request of a client that is there" "$(call GetResult s "$id")" 's "RUNNING"'
+expect "a request of a client that is there" "$(scanning "$id")" 's "RUNNING"'
 started=${EPOCHREALTIME/[.,]/}
 expect "the client is gone: the scan is cancelled" "$(poll_while_running "$id")" 's "CANCELLED"'
 wait "$TRACKED"
@@ -168,13 +179,13 @@ id=$(tr -d '\n' < "$T/forked.id")
 result=""
 for _ in $(seq 20); do
 	result=$(call GetResult s "$id") || true
-	[ "$result" != 's "RUNNING"' ] && [ "$result" != 's "CANCELLING"' ] && break
+	[ "$result" != 's "RUNNING"' ] && [ "$result" != 's "LOADING"' ] && [ "$result" != 's "CANCELLING"' ] && break
 	sleep 0.1
 done
 expect "the process is gone, the connection is not: the scan is cancelled" "$result" 's "CANCELLED"'
 "$HOWDY_PYTHON" -I "$TEST_DIR/track_client.py" "$USER_NAME" 1 timeout=0 > "$T/untracked.id"
 id=$(tr -d '\n' < "$T/untracked.id")
-expect "without track-client the request goes on" "$(call GetResult s "$id")" 's "RUNNING"'
+expect "without track-client the request goes on" "$(scanning "$id")" 's "RUNNING"'
 call CancelAuthentication s "$id" > /dev/null
 wait_for_result "$id" > /dev/null
 
@@ -194,7 +205,7 @@ sleep 0.5
 expect "the daemon holds a lock" "$(logind Held)" "u 1"
 id=$(call StartAuthentication sas "$USER_NAME" 1 timeout=0 | cut -d'"' -f2)
 sleep 0.3
-expect "a scan runs" "$(call GetResult s "$id")" 's "RUNNING"'
+expect "a scan runs" "$(scanning "$id")" 's "RUNNING"'
 logind Sleep b true > /dev/null
 sleep 1
 expect "going to sleep: the request is gone, its client starts a new one" "$(call GetResult s "$id")" "Call failed: Unknown authentication request"
@@ -304,6 +315,9 @@ if journalctl -n 1 > /dev/null 2>&1; then
 	expect "dlib preload: unloaded without a scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 1
 fi
 E "dlib preload: a face after that" SUCCESS
+start_daemon "${NOLIVE[@]}" face_authentication.unload_models_after=0
+id=$(call StartAuthentication sas "$USER_NAME" 0 | cut -d'"' -f2)
+expect "while the models are loaded" "$(call GetResult s "$id")" 's "LOADING"'
 
 if [ "$HAS_OPENVINO" = 1 ]; then
 	echo "--- OpenVINO CPU, liveness and anti-spoof disabled"
@@ -397,10 +411,12 @@ if unshare --user --map-user=12345 true 2> /dev/null; then
 	expect "the tests are a caller without privileges" "$(call StartAuthentication sas nobody 0)" "Call failed: Only the own user can be authenticated"
 	id=$(call StartAuthentication sas "$USER_NAME" 0 | cut -d'"' -f2)
 	expect "a second start while one runs" "$(call StartAuthentication sas "$USER_NAME" 0)" "Call failed: An authentication is already running"
+	# The scan has read the model once it runs, it is removed only then
+	scanning "$id" > /dev/null
 	# Without the model the answer would be that there is none, if the daemon looked for it again
 	rm -f "$MODEL"
 	expect "asked again: busy, the model is not read again" "$(call StartAuthentication sas "$USER_NAME" 0)" "Call failed: An authentication is already running"
-	expect "the first one still runs" "$(call GetResult s "$id")" 's "RUNNING"'
+	expect "the first one still runs" "$(scanning "$id")" 's "RUNNING"'
 	expect "cancel the first one" "$(call CancelAuthentication s "$id")" "b true"
 	for _ in $(seq 100); do
 		result=$(call GetResult s "$id") || true
@@ -419,7 +435,7 @@ if unshare --user --map-user=12345 true 2> /dev/null; then
 	result=""
 	while [ $((SECONDS - started)) -lt 75 ]; do
 		result=$(call GetResult s "$id") || true
-		[ "$result" = 's "RUNNING"' ] || break
+		[ "$result" = 's "RUNNING"' ] || [ "$result" = 's "LOADING"' ] || break
 		sleep 0.1
 	done
 	expect "no timeout of a caller without privileges ends all the same" "$result" 's "TIMEOUT"'

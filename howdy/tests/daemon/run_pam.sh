@@ -398,6 +398,13 @@ late_daemon
 expect "a late daemon: the face authenticates" "$(result_of)" 0
 expect "a late daemon: the first notice is not given, the face has not answered" "$(has "Look directly into the camera")" no
 expect "a late daemon: the notices come when the face answers" "$(has "Facial authentication...")$(has "Please look directly into the camera")" yesyes
+# Without the detection notices the start message itself names the face when it answers
+cp "$T/etc/config.ini" "$T/config.ini.late"
+"$HOWDY_PYTHON" -I "$TEST_DIR/mkconf.py" "$T/config.ini.late" "$T/etc/config.ini" core.detection_notice=false
+chmod 644 "$T/etc/config.ini"
+late_daemon
+expect "a late daemon, no detection notices: the face is named when it answers" "$(has "Look directly into the camera")$(has "Facial authentication...")" yesno
+cp "$T/config.ini.late" "$T/etc/config.ini"
 echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 cp "$T/impostor.dat" "$MODEL"
 

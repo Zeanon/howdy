@@ -23,7 +23,7 @@ else
 	fi
 	while :; do
 		res=$(call GetResult s "$id" | cut -d'"' -f2)
-		[ "$res" != RUNNING ] && break
+		[ "$res" != RUNNING ] && [ "$res" != LOADING ] && break
 		# Well within the keepalive of the daemon, 0.5 seconds
 		sleep 0.2
 	done

@@ -444,6 +444,7 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 			log(LOG_ERR, exc.what());
 			return Status::NoDevice;
 		}
+		control.camera_open.store(true);
 
 		status = run(username, parsed, control);
 	} catch (const std::exception& exc) {

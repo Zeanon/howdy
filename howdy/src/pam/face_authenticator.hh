@@ -35,9 +35,9 @@ class FaceAuthenticator {
 	FaceAuthenticator(const FaceAuthenticator&) = delete;
 	FaceAuthenticator& operator=(const FaceAuthenticator&) = delete;
 
-	// on_scanning is called once, when the daemon has found a face model of the user
-	// and starts to look for the face, not for a user without a model. Without
-	// timeout_notice nothing is said about a timeout
+	// on_scanning is called once, when the daemon starts to look for the face: its models are loaded and
+	// the camera is open then. It is not called for a user without a model. Without timeout_notice nothing
+	// is said about a timeout
 	Result
 	authenticate(const std::function<int(int, const char*)>& conv_function, const std::function<void()>& on_scanning, int max_tries, bool timeout_notice);
 
