@@ -867,9 +867,19 @@ echo "auth required $PAM_DIR/pam_howdy.so" > "$CONFDIR/howdy-test"
 echo wait > "$FPRINTD_MODE_FILE"
 cp "$T/genuine.dat" "$MODEL"
 chmod 600 "$MODEL"
+export PAM_TEST_TIMES="$T/pam_times"
+rm -f "$PAM_TEST_TIMES"
 late_daemon
+unset PAM_TEST_TIMES
+expect "a late daemon and a reader: without init-message the fingerprint does not wait for the face" \
+	"$([ "$(at "Fingerprint authentication...")" -lt 900 ] && echo yes || echo "$(at "Fingerprint authentication...") ms")" yes
 expect "a late daemon and a reader: authenticated by the face" "$(result_of)" 0
 expect "a late daemon and a reader: the face comes last, set apart by a blank line" "$(grep -v '^RESULT' <<< "$OUT" | sed 's/^MSG [0-9]*: //' | head -5 | tr '\n' '|')" "Fingerprint authentication...|Place your finger on the fingerprint reader||Facial authentication...|Please look directly into the camera|"
+# With init-message the fingerprint gets its start message all the same when the face is late
+echo "auth required $PAM_DIR/pam_howdy.so init-message" > "$CONFDIR/howdy-test"
+late_daemon
+expect "a late daemon, a reader and init-message: the start message of the fingerprint" \
+	"$(grep -v '^RESULT' <<< "$OUT" | sed 's/^MSG [0-9]*: //' | head -1)" "Place your finger on the fingerprint reader"
 
 echo "--- the options of the module"
 echo no-prints > "$FPRINTD_MODE_FILE"

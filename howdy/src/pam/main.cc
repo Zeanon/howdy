@@ -57,7 +57,8 @@ class SignalMaskRestorer {
 	sigset_t mask_;
 };
 
-// How long the messages about the methods wait for the answer whether they can be used at all
+// How long the messages about the methods wait for the answer whether they can be used at all: the start message
+// for both, the blank line without detection notices for one
 static const auto AVAILABILITY_WAIT = std::chrono::milliseconds(1000);
 // How long the messages of the module wait after the start of the password task, so that its prompt comes
 // first. pam_unix does not tell when it has asked, it takes a few milliseconds.
@@ -1208,64 +1209,44 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 	}
 
 	/**
-	 * What a method says about whether it can be used: waits for the answer until the authentication is
-	 * done, at the latest until the global timeout, and with `bounded` until AVAILABILITY_WAIT after the
-	 * start (Unknown then).
-	 */
-	Availability wait_for_answer(bool enabled, const Availability& state, bool bounded) {
-		if (!enabled) {
-			return Availability::Unavailable;
-		}
-		std::unique_lock<std::mutex> lock(mutx);
-		const auto answered = [this, &state] { return state != Availability::Unknown || terminate || confirmation_type != ConfirmationType::Unset; };
-		const auto wait = bounded ? std::min<std::chrono::milliseconds>(AVAILABILITY_WAIT, global_timeout) : std::chrono::milliseconds(global_timeout);
-		convar.wait_until(lock, auth_started + wait, answered);
-		return state;
-	}
-
-	/**
 	 * Whether a method can be used for the user. A method answers at once whether it can (a face model,
-	 * enrolled fingerprints and a reader are there), only what can be used is announced. Each method is
-	 * waited for on its own, until AVAILABILITY_WAIT after the start, so that a slow method holds back only
-	 * the messages that come after its own. A method that does not answer in time is not announced: the
-	 * face waits for a daemon that is still starting (after a restart, say) or loading its models, and a user
-	 * without a face model would be told to look into the camera before the daemon says that there is nothing
-	 * to look for.
-	 * The notices of a method come when it answers, so a slow one is announced then. Without detection_notice
-	 * the start message names a slow face then.
+	 * enrolled fingerprints and a reader are there), only what can be used is announced. Waited for until
+	 * the authentication is done, at the latest until AVAILABILITY_WAIT after the start: a method that does
+	 * not answer in time counts as not usable.
 	 */
 	bool method_available(bool enabled, const Availability& state) {
-		return wait_for_answer(enabled, state, true) == Availability::Available;
+		if (!enabled) {
+			return false;
+		}
+		std::unique_lock<std::mutex> lock(mutx);
+		const auto wait = std::min<std::chrono::milliseconds>(AVAILABILITY_WAIT, global_timeout);
+		convar.wait_until(lock, auth_started + wait, [this, &state] { return state != Availability::Unknown || terminate || confirmation_type != ConfirmationType::Unset; });
+		return state == Availability::Available;
 	}
 
-	void print_init_message() {
-		const auto face_state = wait_for_answer(face_auth, face_availability, true);
-		const bool face_available = face_state == Availability::Available;
-		const bool fingerprint_available = method_available(fingerprint, fingerprint_availability);
-		// The wait ends when the authentication is done, a method that did not answer is not announced then
-		if (terminate || confirmation_type != ConfirmationType::Unset) {
-			return;
-		}
-		if (face_available && fingerprint_available) {
+	// The start message of init_message for one method or both, nothing for neither
+	void print_start_message(bool face, bool finger) {
+		if (face && finger) {
 			conv_function(PAM_TEXT_INFO, S("Place your finger on the fingerprint reader\nOr look directly into the camera"));
-		} else if (fingerprint_available) {
+		} else if (finger) {
 			conv_function(PAM_TEXT_INFO, S("Place your finger on the fingerprint reader"));
-		} else if (face_available) {
-			conv_function(PAM_TEXT_INFO, S("Look directly into the camera"));
-		}
-		// The face answers only once its models are loaded and its camera is open. Without the detection
-		// notices nothing else names it when that takes longer
-		if (face_state == Availability::Unknown && !detection_notice && wait_for_answer(face_auth, face_availability, false) == Availability::Available &&
-			!terminate && confirmation_type == ConfirmationType::Unset) {
+		} else if (face) {
 			conv_function(PAM_TEXT_INFO, S("Look directly into the camera"));
 		}
 	}
 
 	/**
-	 * The notices of the methods that can be used, in this order, each one when its own method has answered.
-	 * A method that has not answered after AVAILABILITY_WAIT is announced after the others, when it does.
+	 * The start message and the notices about the methods that can be used.
+	 * With init_message the methods wait for each other, until AVAILABILITY_WAIT after the start, so that one
+	 * start message names both and the notices come in their order (the face first). Without it neither waits:
+	 * each is announced as soon as it has answered.
+	 * A slow method (a daemon that is still starting or loading its models) comes last. This does not wait for
+	 * good: a method answers when its task ends (Unavailable at the latest, after the 20 seconds the face waits
+	 * for its daemon), a success or an end of the authentication ends the wait, and so does the global timeout.
+	 * With detection_notice a method that comes that late is named by its notice alone, without it by a start
+	 * message of its own.
 	 */
-	void print_detection_notices() {
+	void print_messages() {
 		// The blank lines set the messages of the methods apart from the password prompt. Without a message there
 		// is nothing to set apart, and they would come before the prompt, which the password task prints at the
 		// same time.
@@ -1278,10 +1259,7 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			separated = true;
 		};
 
-		// The wait for an answer ends when the authentication is done, a method that did not answer is not announced then
-		const auto done = [this] { return terminate || confirmation_type != ConfirmationType::Unset; };
-
-		// A blank line between two notices, whichever comes first (a slow method comes last)
+		// A blank line between two notices, whichever comes first
 		bool announced = false;
 		const auto set_apart = [&] {
 			separate();
@@ -1306,30 +1284,58 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			conv_function(PAM_TEXT_INFO, S("Place your finger on the fingerprint reader"));
 		};
 
-		auto face_state = wait_for_answer(face_auth, face_availability, true);
-		if (face_state == Availability::Available && !done()) {
-			announce_face();
-		}
-		auto fingerprint_state = wait_for_answer(fingerprint, fingerprint_availability, true);
-		if (fingerprint_state == Availability::Available && !done()) {
-			announce_fingerprint();
+		// The wait ends when the authentication is done, a method that did not answer is not announced then
+		const auto done = [this] { return terminate || confirmation_type != ConfirmationType::Unset; };
+
+		bool face_pending = face_auth;
+		bool fingerprint_pending = fingerprint;
+		const auto in_time_for_both = auth_started + std::min<std::chrono::milliseconds>(AVAILABILITY_WAIT, global_timeout);
+		// Whether a method has answered within the wait for both
+		bool face_in_time = false;
+		bool fingerprint_in_time = false;
+		if (init_message) {
+			std::unique_lock<std::mutex> lock(mutx);
+			convar.wait_until(lock, in_time_for_both, [&] {
+				return done() || ((!face_pending || face_availability != Availability::Unknown) && (!fingerprint_pending || fingerprint_availability != Availability::Unknown));
+			});
+			face_in_time = face_availability != Availability::Unknown;
+			fingerprint_in_time = fingerprint_availability != Availability::Unknown;
 		}
 
-		// A method that has not answered in time (the daemon of the face is still starting after a
-		// restart) is announced when it does, if it can be used: without a face model there is nothing to say.
-		// This does not wait for good: the method answers when its task ends (Unavailable at the latest, after
-		// the 20 seconds the face waits for its daemon), a success or an end of the authentication ends the wait,
-		// and so does the global timeout.
-		if (face_state == Availability::Unknown) {
-			face_state = wait_for_answer(face_auth, face_availability, false);
-			if (face_state == Availability::Available && !done()) {
-				announce_face();
+		while (face_pending || fingerprint_pending) {
+			bool face_now = false;
+			bool fingerprint_now = false;
+			{
+				std::unique_lock<std::mutex> lock(mutx);
+				const bool in_time = convar.wait_until(lock, auth_started + global_timeout, [&] {
+					return done() || (face_pending && face_availability != Availability::Unknown) ||
+						   (fingerprint_pending && fingerprint_availability != Availability::Unknown);
+				});
+				if (!in_time || done()) {
+					return;
+				}
+				if (face_pending && face_availability != Availability::Unknown) {
+					face_pending = false;
+					face_now = face_availability == Availability::Available;
+				}
+				if (fingerprint_pending && fingerprint_availability != Availability::Unknown) {
+					fingerprint_pending = false;
+					fingerprint_now = fingerprint_availability == Availability::Available;
+				}
 			}
-		}
-		if (fingerprint_state == Availability::Unknown) {
-			fingerprint_state = wait_for_answer(fingerprint, fingerprint_availability, false);
-			if (fingerprint_state == Availability::Available && !done()) {
-				announce_fingerprint();
+			if (!face_now && !fingerprint_now) {
+				continue;
+			}
+			if (init_message) {
+				print_start_message(face_now && (face_in_time || !detection_notice), fingerprint_now && (fingerprint_in_time || !detection_notice));
+			}
+			if (detection_notice) {
+				if (face_now) {
+					announce_face();
+				}
+				if (fingerprint_now) {
+					announce_fingerprint();
+				}
 			}
 		}
 	}
@@ -1372,16 +1378,14 @@ class Authentication { // NOLINT(clang-analyzer-optin.performance.Padding) the m
 			return;
 		}
 
-		if (init_message) {
-			print_init_message();
+		if (init_message || detection_notice) {
+			print_messages();
 		}
 
 		if (terminate || confirmation_type != ConfirmationType::Unset) {
 			return;
 		}
-		if (detection_notice) {
-			print_detection_notices();
-		} else if (prompt && blank_lines && (method_available(face_auth, face_availability) || method_available(fingerprint, fingerprint_availability))) {
+		if (!detection_notice && prompt && blank_lines && (method_available(face_auth, face_availability) || method_available(fingerprint, fingerprint_availability))) {
 			conv_function(PAM_TEXT_INFO, "");
 		}
 
