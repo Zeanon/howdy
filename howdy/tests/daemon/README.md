@@ -98,6 +98,7 @@ OPENVINO_DIR=/usr/local/lib/x86_64-linux-gnu/Howdy/.venv/lib/python3.13/site-pac
 - `fake_credentials.py`: stand-in for the service of systemd that seals and unseals credentials
 - `fake_pam_kwallet.c`: stand-in for pam_kwallet5, for the tests of `pam_howdy_if_authtok.so`
 - `fake_syslog.c`: prints what a module writes to the system log
+- `fake_slow_open.c`: holds up the opening of a file (a model, the video of the camera) for as long as another file exists, for the tests of `run_e2e.sh` with a slow load or camera
 - `enroll_test.cc`: runs the guided capture of `howdy add` with short timings
 - `gui_test.cc`, `fake_management.py`: the driver of `run_gui.sh` and the stand-in for the management daemon
 - `set_secret.py`: passes the pipe with the keyring password in `run_pam.sh`

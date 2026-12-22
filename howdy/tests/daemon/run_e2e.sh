@@ -324,10 +324,11 @@ fi
 ln -sf "$REAL_DLIB_DATA_DIR/$encoder" "$DLIB_DATA_DIR/$encoder"
 E "a failed load: the next one loads them" SUCCESS
 if journalctl -n 1 > /dev/null 2>&1; then
-	# A pipe for the encoder holds the load until something is written to it
-	start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
-	rm "$DLIB_DATA_DIR/$encoder"
-	mkfifo "$DLIB_DATA_DIR/$encoder"
+	# The library holds up the load at the encoder for as long as the gate is there
+	"$CXX" -shared -fPIC -x c "$TEST_DIR/fake_slow_open.c" -o "$T/slow_open.so"
+	LD_PRELOAD="$T/slow_open.so" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+		HOWDY_SLOW_FILE="$encoder" HOWDY_SLOW_GATE="$T/load.gate" \
+		start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
 	daemon_says() {
 		for _ in $(seq 50); do
 			journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager | grep -q "$1" && { echo yes; return; }
@@ -335,15 +336,14 @@ if journalctl -n 1 > /dev/null 2>&1; then
 		done
 		echo no
 	}
+	touch "$T/load.gate"
 	id=$(call StartAuthentication sas "$USER_NAME" 0 | cut -d'"' -f2)
 	expect "a slow load: the camera is opened" "$(daemon_says 'The camera is open$')" yes
 	call CancelAuthentication s "$id" > /dev/null
 	expect "cancelled during a load: the camera is released at once" "$(daemon_says 'The camera is released$')" yes
-	# The load ends with an end of file
-	for _ in 1 2 3; do
-		timeout 1 sh -c ': > "$0"' "$DLIB_DATA_DIR/$encoder" || true
-	done
-	ln -sf "$REAL_DLIB_DATA_DIR/$encoder" "$DLIB_DATA_DIR/$encoder"
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "and the load still goes on" "$(grep -cE 'Loading the models took|Authentication ended with' <<< "$daemon_log")" 0
+	rm "$T/load.gate"
 fi
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
 unload_checks dlib
