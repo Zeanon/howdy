@@ -7,10 +7,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -188,7 +191,15 @@ class Authenticator {
 	// Load the config file if it was changed or the last try failed, false if it fails now
 	[[nodiscard]] bool load_if_needed(bool changed);
 	[[nodiscard]] Args parse_args(const std::vector<std::string>& args, bool limit_timeout) const;
+	// Parses the arguments of the request, shows its popup and opens the camera on a thread of its own, see
+	// camera_. Does nothing if that has happened
+	void open_camera(const std::string& username, const std::vector<std::string>& args, bool limit_timeout, std::optional<Args>& parsed);
 	Status run(const std::string& username, const Args& args, const RequestControl& control);
+	// Releases the camera that was opened during a load, on a thread of its own until it is destroyed, once
+	// nobody wants the result any more. Only while nothing else uses the camera and the popup
+	[[nodiscard]] std::jthread watch_load(const RequestControl& control);
+	// The camera is released, also one that is still being opened, and the popup closed
+	void release_camera();
 	void cleanup();
 	// After an error of the face recognition the next authentication loads the models anew
 	void discard_failed_models();
@@ -205,11 +216,15 @@ class Authenticator {
 	// on another thread
 	mutable std::mutex models_mutex_;
 	std::unique_ptr<VideoCapture> video_capture_;
+	// The camera that is being opened, valid until it is taken for the scan or released
+	std::future<std::unique_ptr<VideoCapture>> camera_;
 	// The authentication that runs has come to the face recognition
 	bool models_used_ = false;
 	std::optional<std::uint32_t> ui_uid_;
 
 	std::unique_ptr<FaceBackend> backend_;
+	// Set by authenticate() for its load: called once the first model is there, on the same thread
+	std::function<void()> first_model_loaded_;
 	// The models are not loaded yet or were dropped to save memory: the settings are in use all the same
 	bool unloaded_ = false;
 	// Set while unload_models() holds models_mutex_, read by preview() on the thread of the bus

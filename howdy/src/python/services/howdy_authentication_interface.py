@@ -58,6 +58,9 @@ LOGIN_INTERFACE = "org.freedesktop.login1.Manager"
 # the models were loaded
 LOAD_KEEPALIVE_GRACE = 0.5
 
+# How often it is looked whether the request that waits for a load is still wanted
+CAMERA_WATCH_STEP = 0.05
+
 # The longest timeout a caller without privileges can ask for, if the config does not
 # allow more
 UNPRIVILEGED_MAX_TIMEOUT = 60
@@ -570,6 +573,7 @@ class HowdyAuthenticator:
 				)
 			else:
 				self.face_detector = dlib.get_frontal_face_detector()
+			self._model_loaded()
 
 			if not os.path.isfile(
 				paths_factory.shape_predictor_5_face_landmarks_path()
@@ -618,6 +622,7 @@ class HowdyAuthenticator:
 				if model is not None
 			}
 			models = {"face_detector": loads.pop("face_detector").result()}
+			self._model_loaded()
 			models.update((name, load.result()) for name, load in loads.items())
 
 		landmarks = models.pop("landmarks", None)
@@ -627,6 +632,11 @@ class HowdyAuthenticator:
 			self.micromotion_detector = landmarks
 		if nod:
 			self.pose_predictor = landmarks.landmarks
+
+	def _model_loaded(self):
+		"""The first model is there: a scan that waits for the load opens its camera"""
+		if self._first_model_loaded is not None:
+			self._first_model_loaded()
 
 	def _initialize_checks(self):
 		"""The checks without a model"""
@@ -641,6 +651,9 @@ class HowdyAuthenticator:
 				self.similarity_detector = anti_spoof_core.SimilarityDetector()
 		# fmt: on
 
+	# Set by authenticate() for its load, called once the first model is there
+	_first_model_loaded = None
+
 	def authenticate(self, username, args, cancel_event, timeout, config_changed=False):
 		# Returns Success, NoMatch, Timeout, NoDevice, Cancelled or Error.
 
@@ -648,33 +661,20 @@ class HowdyAuthenticator:
 		with self._camera_lock:
 			if cancel_event.is_set() or timeout.process_ended():
 				return HowdyStatus.Cancelled
-			# Whatever changed the config, howdy set or an editor, it counts from now on
-			if not self._load_if_needed(config_changed):
-				return HowdyStatus.NotInitialized
-			# Loading takes its time: nobody may want the result any more
-			if cancel_event.is_set() or timeout.process_ended():
-				return HowdyStatus.Cancelled
-			if timeout.time <= time.monotonic():
-				# dlib stalls every other thread while it loads: a poll of the client
-				# may still wait to be handled
-				if cancel_event.wait(LOAD_KEEPALIVE_GRACE) or timeout.process_ended():
-					return HowdyStatus.Cancelled
-				if timeout.time <= time.monotonic():
-					return HowdyStatus.KeepAliveTimeout
-			# Nothing to look for, neither the popup nor the camera are needed.
-			# preview() could not say that for a config that was not loaded yet
-			if not self._has_encodings(username, [self._encoding_size()]):
-				return HowdyStatus.NoEnrolledFaces
+			camera = None
+			parsed = None
+			scanning = False
+			# Nothing of this request has come to the face recognition yet
+			self._models_used = False
 
-			try:
+			def start_camera():
+				"""Show the popup and open the camera on a thread of its own, once"""
+				nonlocal camera, parsed
+				if camera is not None:
+					return
 				self._cleaned_up = False
-				self._models_used = False
-
-				args = self._parse_args(args, timeout.limit)
-				if self.similarity_detector is not None:
-					self.similarity_detector.init(self.similarity_detection_buffer_size)
-
-				if args.auth_popup:
+				parsed = self._parse_args(args, timeout.limit)
+				if parsed.auth_popup:
 					try:
 						self.ui_uid = pwd.getpwnam(username).pw_uid
 						# self.auth_ui.Show(self.ui_uid, S("Starting up..."))
@@ -686,9 +686,103 @@ class HowdyAuthenticator:
 							"Howdy authentication popup could not be created",
 						)
 						syslog.syslog(syslog.LOG_ERR, traceback.format_exc())
+				pool = ThreadPoolExecutor(1, thread_name_prefix="howdy-camera")
+				camera = pool.submit(VideoCapture, self.config)
+				pool.shutdown(wait=False)
 
+			load_done = threading.Event()
+			load_watch = None
+
+			def unwanted():
+				"""Whether nobody wants the result of the load any more"""
+				# dlib stalls every other thread while it loads: a poll of the client may
+				# still wait to be handled, the keepalive says nothing then
+				return (
+					cancel_event.is_set()
+					or timeout.process_ended()
+					or (self.use_openvino and timeout.time <= time.monotonic())
+				)
+
+			def release_unwanted():
+				"""Release the camera that was opened during the load once nobody wants the
+				result any more. Nothing else uses it or the popup while this runs"""
+				nonlocal camera
+				while not load_done.wait(CAMERA_WATCH_STEP):
+					# Not while it is still being opened, one that failed is logged later
+					if not unwanted() or not camera.done() or camera.exception():
+						continue
+					try:
+						camera.result().release()
+						syslog.syslog(syslog.LOG_INFO, "The camera is released")
+					except Exception:
+						syslog.syslog(syslog.LOG_WARNING, "Releasing the camera failed")
+						syslog.syslog(syslog.LOG_WARNING, traceback.format_exc())
+					if self.ui_uid is not None:
+						self.auth_ui.Close(self.ui_uid)
+						self.ui_uid = None
+					camera = None
+					return
+
+			def first_model_loaded():
+				nonlocal load_watch
 				try:
-					self.video_capture = VideoCapture(self.config)
+					if (
+						not unwanted()
+						and self._has_encodings(username, [self._encoding_size()])
+					):
+						start_camera()
+						load_watch = threading.Thread(
+							target=release_unwanted,
+							name="howdy-load-watch",
+							daemon=True,
+						)
+						load_watch.start()
+				except Exception:
+					# The scan tries again after the load
+					syslog.syslog(
+						syslog.LOG_WARNING, "Opening the camera during the load failed"
+					)
+					syslog.syslog(syslog.LOG_WARNING, traceback.format_exc())
+
+			try:
+				# Whatever changed the config, howdy set or an editor, it counts from now on.
+				# A load takes its time and the camera does too: it is opened as soon as the
+				# first model is there, which says that the models can be loaded at all
+				self._first_model_loaded = first_model_loaded
+				try:
+					loaded = self._load_if_needed(config_changed)
+				finally:
+					self._first_model_loaded = None
+					load_done.set()
+					if load_watch is not None:
+						load_watch.join()
+				if not loaded:
+					return HowdyStatus.NotInitialized
+				# Loading takes its time: nobody may want the result any more
+				if cancel_event.is_set() or timeout.process_ended():
+					return HowdyStatus.Cancelled
+				if timeout.time <= time.monotonic():
+					# dlib stalls every other thread while it loads: a poll of the client
+					# may still wait to be handled
+					if cancel_event.wait(LOAD_KEEPALIVE_GRACE) or timeout.process_ended():
+						return HowdyStatus.Cancelled
+					if timeout.time <= time.monotonic():
+						return HowdyStatus.KeepAliveTimeout
+				# Nothing to look for, neither the popup nor the camera are needed.
+				# preview() could not say that for a config that was not loaded yet
+				if not self._has_encodings(username, [self._encoding_size()]):
+					return HowdyStatus.NoEnrolledFaces
+
+				scanning = True
+				self._cleaned_up = False
+
+				if self.similarity_detector is not None:
+					self.similarity_detector.init(self.similarity_detection_buffer_size)
+
+				start_camera()
+				args = parsed
+				try:
+					self.video_capture = camera.result()
 				except NoDeviceException as exc:
 					syslog.syslog(syslog.LOG_ERR, exc.message)
 					return HowdyStatus.NoDevice
@@ -706,8 +800,21 @@ class HowdyAuthenticator:
 				self._discard_failed_models()
 				return HowdyStatus.Error
 			finally:
+				# Opened while the models were loaded and the scan did not come to it
+				if camera is not None and self.video_capture is None:
+					failed = camera.exception()
+					if failed is None:
+						self.video_capture = camera.result()
+						self._cleaned_up = False
+					# The scan has said so itself
+					elif not scanning:
+						syslog.syslog(
+							syslog.LOG_WARNING, f"Opening the camera failed: {failed}"
+						)
+
 				# Release the camera and terminate the auth UI if still running
-				if not self._cleaned_up:
+				# A request that ended before the scan and without the camera has nothing to release
+				if (scanning or camera is not None) and not self._cleaned_up:
 					self._cleaned_up = True
 
 					if self.micromotion_detector is not None:

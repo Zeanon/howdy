@@ -116,7 +116,7 @@ cv::Rect clamp_rect(const dlib::rectangle& face, int width, int height) {
 
 class OpenVINOFaceBackend final : public FaceBackend {
   public:
-	OpenVINOFaceBackend(const std::string& device, bool with_landmarks) {
+	OpenVINOFaceBackend(const std::string& device, bool with_landmarks, const std::function<void()>& first_loaded) {
 		// The models are loaded side by side: reading and compiling each one takes its time, and they do
 		// not depend on each other. A model that fails is the error of the whole, the others are waited
 		// for when the futures are left.
@@ -129,6 +129,9 @@ class OpenVINOFaceBackend final : public FaceBackend {
 			landmarks = load(LANDMARK_MODEL_XML, "Landmark-Model");
 		}
 		detector_ = std::make_unique<OpenVINOModel>(DET_XML, "Face-Detector", device);
+		if (first_loaded) {
+			first_loaded();
+		}
 		encoder_ = encoder.get();
 		if (with_landmarks) {
 			landmarks_ = landmarks.get();
@@ -298,8 +301,8 @@ void reset_openvino_core() {
 	instance = nullptr;
 }
 
-std::unique_ptr<FaceBackend> create_openvino_backend(const std::string& device, bool with_landmarks) {
-	return std::make_unique<OpenVINOFaceBackend>(device, with_landmarks);
+std::unique_ptr<FaceBackend> create_openvino_backend(const std::string& device, bool with_landmarks, const std::function<void()>& first_loaded) {
+	return std::make_unique<OpenVINOFaceBackend>(device, with_landmarks, first_loaded);
 }
 
 // -----------------------------------------------------------------------------

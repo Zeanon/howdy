@@ -123,7 +123,7 @@ dlib::matrix<dlib::rgb_pixel> to_dlib_rgb_as_is(const cv::Mat& frame) {
 
 class DlibBackend final : public FaceBackend {
   public:
-	explicit DlibBackend(bool use_cnn) : use_cnn_(use_cnn) {
+	DlibBackend(bool use_cnn, const std::function<void()>& first_loaded) : use_cnn_(use_cnn) {
 		limit_blas_threads();
 
 		if (use_cnn_) {
@@ -131,6 +131,9 @@ class DlibBackend final : public FaceBackend {
 			dlib::deserialize(path) >> cnn_detector_;
 		} else {
 			hog_detector_ = dlib::get_frontal_face_detector();
+		}
+		if (first_loaded) {
+			first_loaded();
 		}
 
 		dlib::deserialize(model_path(SHAPE_PREDICTOR_MODEL, "Landmark-Model")) >> pose_predictor_;
@@ -241,8 +244,8 @@ class DlibBackend final : public FaceBackend {
 
 } // namespace
 
-std::unique_ptr<FaceBackend> create_dlib_backend(bool use_cnn) {
-	return std::make_unique<DlibBackend>(use_cnn);
+std::unique_ptr<FaceBackend> create_dlib_backend(bool use_cnn, const std::function<void()>& first_loaded) {
+	return std::make_unique<DlibBackend>(use_cnn, first_loaded);
 }
 
 } // namespace howdy

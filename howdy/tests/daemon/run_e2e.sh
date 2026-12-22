@@ -3,6 +3,12 @@
 # a still image is used as camera through the ffmpeg recorder, no camera,
 # root or system bus access is needed.
 # See common.sh for the environment variables.
+# The daemon of this test finds the dlib models in a directory of links, so that one of them can be broken
+WORK_DIR="${WORK_DIR:-$(mktemp -d -t howdy-daemon-tests.XXXXXX)}"
+REAL_DLIB_DATA_DIR="${DLIB_DATA_DIR:-/usr/local/share/howdy/dlib-models}"
+DLIB_DATA_DIR="$WORK_DIR/dlib-models"
+mkdir -p "$DLIB_DATA_DIR"
+ln -sf "$REAL_DLIB_DATA_DIR"/*.dat "$DLIB_DATA_DIR/"
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 source "$(dirname "${BASH_SOURCE[0]}")/bus.sh"
@@ -304,6 +310,40 @@ sleep 1
 if journalctl -n 1 > /dev/null 2>&1; then
 	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
 	expect "dlib unload at once: after every scan" "$(grep -c 'The models are unloaded' <<< "$daemon_log")" 2
+fi
+# The camera is opened once the first model is there, it goes again if a later one fails
+start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
+encoder=dlib_face_recognition_resnet_model_v1.dat
+ln -sf /dev/null "$DLIB_DATA_DIR/$encoder"
+E "a model that fails after the first one" NOT_INITIALIZED
+if journalctl -n 1 > /dev/null 2>&1; then
+	daemon_log=$(journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager)
+	expect "a failed load: the camera was opened" "$(grep -c 'The camera is open$' <<< "$daemon_log")" 1
+	expect "a failed load: the camera is released" "$(grep -c 'The camera is released$' <<< "$daemon_log")" 1
+fi
+ln -sf "$REAL_DLIB_DATA_DIR/$encoder" "$DLIB_DATA_DIR/$encoder"
+E "a failed load: the next one loads them" SUCCESS
+if journalctl -n 1 > /dev/null 2>&1; then
+	# A pipe for the encoder holds the load until something is written to it
+	start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=0
+	rm "$DLIB_DATA_DIR/$encoder"
+	mkfifo "$DLIB_DATA_DIR/$encoder"
+	daemon_says() {
+		for _ in $(seq 50); do
+			journalctl -b -q _PID="$DPID" SYSLOG_IDENTIFIER=howdy-authentication -o cat --no-pager | grep -q "$1" && { echo yes; return; }
+			sleep 0.1
+		done
+		echo no
+	}
+	id=$(call StartAuthentication sas "$USER_NAME" 0 | cut -d'"' -f2)
+	expect "a slow load: the camera is opened" "$(daemon_says 'The camera is open$')" yes
+	call CancelAuthentication s "$id" > /dev/null
+	expect "cancelled during a load: the camera is released at once" "$(daemon_says 'The camera is released$')" yes
+	# The load ends with an end of file
+	for _ in 1 2 3; do
+		timeout 1 sh -c ': > "$0"' "$DLIB_DATA_DIR/$encoder" || true
+	done
+	ln -sf "$REAL_DLIB_DATA_DIR/$encoder" "$DLIB_DATA_DIR/$encoder"
 fi
 start_daemon "${NOLIVE[@]}" face_authentication.timeout=10 face_authentication.unload_models_after=5s
 unload_checks dlib

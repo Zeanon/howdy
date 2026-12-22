@@ -539,12 +539,166 @@ async def clients():
 
 asyncio.run(clients())
 
+def camera_during_load(loaded, enrolled=True, broken=False):
+	"""(status, cameras opened before the load ended, opened in all, released) of a scan
+	whose models are loaded first"""
+	daemon = object.__new__(auth_module.HowdyAuthenticator)
+	opened = []
+	released = []
+	during = []
+
+	class Camera:
+		def __init__(self, config):
+			opened.append(True)
+			if broken:
+				raise RuntimeError("no such camera")
+
+		def release(self):
+			released.append(True)
+
+	def load(changed):
+		daemon._model_loaded()
+		# The camera opens on a thread of its own
+		for _ in range(100 if enrolled else 5):
+			if opened:
+				break
+			time.sleep(0.01)
+		during.append(len(opened))
+		return loaded
+
+	daemon.__dict__.update(
+		_camera_lock=threading.Lock(),
+		_load_if_needed=load,
+		_has_encodings=lambda username, sizes: enrolled,
+		_encoding_size=lambda: 128,
+		use_openvino=True,
+		_parse_args=lambda args, limit: auth_module.Args(auth_popup=False, timeout=1),
+		_authenticate=lambda *args: auth_module.HowdyStatus.Success,
+		_cleaned_up=True,
+		config=None,
+		video_capture=None,
+		ui_uid=None,
+		micromotion_detector=None,
+		texture_detector=None,
+		similarity_detector=None,
+	)
+	original = auth_module.VideoCapture
+	auth_module.VideoCapture = Camera
+	try:
+		status = daemon.authenticate(
+			"someone",
+			[],
+			threading.Event(),
+			auth_module.Timeout(time.monotonic() + 30),
+		)
+	finally:
+		auth_module.VideoCapture = original
+	return status, during[0], len(opened), len(released)
+
+
+print("--- the camera is opened while the models are loaded")
+check(
+	"the scan takes the camera of the load",
+	camera_during_load(True),
+	(auth_module.HowdyStatus.Success, 1, 1, 1),
+)
+check(
+	"a load that fails after the first model: the camera is released",
+	camera_during_load(False),
+	(auth_module.HowdyStatus.NotInitialized, 1, 1, 1),
+)
+def camera_that_fails_during_load():
+	"""Whether the log names the camera that failed, with a load that fails too"""
+	with mock.patch.object(auth_module.syslog, "syslog") as log:
+		camera_during_load(False, broken=True)
+	return any(
+		"Opening the camera failed: no such camera" in str(call)
+		for call in log.call_args_list
+	)
+
+
+check("a camera that fails is logged", camera_that_fails_during_load(), True)
+check(
+	"no face model: the camera is not opened",
+	camera_during_load(True, enrolled=False),
+	(auth_module.HowdyStatus.NoEnrolledFaces, 0, 0, 0),
+)
+
+
+def released_while_loading(expired=False, openvino=True):
+	"""(status, released before the load ended) of a scan that is cancelled, or whose
+	keepalive runs out, while the other models are still being loaded"""
+	daemon = object.__new__(auth_module.HowdyAuthenticator)
+	cancel = threading.Event()
+	released = threading.Event()
+	before_end = []
+
+	class Camera:
+		def __init__(self, config):
+			pass
+
+		def release(self):
+			released.set()
+
+	def load(changed):
+		daemon._model_loaded()
+		if expired:
+			timeout.time = 0
+		else:
+			cancel.set()
+		# With dlib nothing is to happen, a moment is enough to see that
+		before_end.append(released.wait(5 if openvino else 0.3))
+		return True
+
+	daemon.__dict__.update(
+		_camera_lock=threading.Lock(),
+		_load_if_needed=load,
+		_has_encodings=lambda username, sizes: True,
+		_encoding_size=lambda: 128,
+		_parse_args=lambda args, limit: auth_module.Args(auth_popup=False, timeout=1),
+		_cleaned_up=True,
+		config=None,
+		video_capture=None,
+		ui_uid=None,
+		use_openvino=openvino,
+		micromotion_detector=None,
+		texture_detector=None,
+		similarity_detector=None,
+	)
+	timeout = auth_module.Timeout(time.monotonic() + 30)
+	original = auth_module.VideoCapture
+	auth_module.VideoCapture = Camera
+	try:
+		status = daemon.authenticate("someone", [], cancel, timeout)
+	finally:
+		auth_module.VideoCapture = original
+	return status, before_end[0]
+
+
+check(
+	"cancelled while the models are loaded: the camera is released at once",
+	released_while_loading(),
+	(auth_module.HowdyStatus.Cancelled, True),
+)
+check(
+	"keepalive runs out during an OpenVINO load: the camera is released at once",
+	released_while_loading(expired=True),
+	(auth_module.HowdyStatus.KeepAliveTimeout, True),
+)
+check(
+	"keepalive runs out during a dlib load: the camera stays until it is over",
+	released_while_loading(expired=True, openvino=False),
+	(auth_module.HowdyStatus.KeepAliveTimeout, False),
+)
+
+
 def loaded_side_by_side():
-	"""(all models were loaded at the same time, the landmarks are used twice) of the
-	OpenVINO models"""
+	"""(all models were loaded at the same time, the first one was told, the landmarks
+	are used twice) of the OpenVINO models"""
 	daemon = object.__new__(auth_module.HowdyAuthenticator)
 	# Only passes once all five are being loaded
 	together = threading.Barrier(5, timeout=10)
+	told = []
 
 	class Model:
 		def __init__(self, device):
@@ -565,15 +719,17 @@ def loaded_side_by_side():
 		use_damo_flir=True,
 		use_micromotion_detection=True,
 		config=types.SimpleNamespace(getboolean=lambda section, key: True),
+		_first_model_loaded=lambda: told.append(True),
 	)
 	daemon._load_openvino_models(stand_in)
 	return (
 		daemon.face_encoder is not daemon.face_detector,
+		len(told),
 		daemon.pose_predictor is daemon.micromotion_detector,
 	)
 
 
-check("the OpenVINO models are loaded side by side", loaded_side_by_side(), (True, True))
+check("the OpenVINO models are loaded side by side", loaded_side_by_side(), (True, 1, True))
 
 
 print("--- the Python daemon and the sleep of the computer")

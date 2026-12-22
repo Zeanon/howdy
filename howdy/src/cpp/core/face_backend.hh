@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -43,6 +44,6 @@ class FaceBackend {
 	[[nodiscard]] virtual std::size_t encoding_size() const = 0;
 };
 
-std::unique_ptr<FaceBackend> create_dlib_backend(bool use_cnn);
+std::unique_ptr<FaceBackend> create_dlib_backend(bool use_cnn, const std::function<void()>& first_loaded = {});
 
 } // namespace howdy

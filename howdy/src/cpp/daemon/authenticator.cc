@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -63,6 +64,9 @@ constexpr std::size_t OPENVINO_ENCODING_SIZE = 256;
 // How long the config file must stay the same before it is loaded, and how often that is waited for
 constexpr auto CONFIG_SETTLE_TIME = std::chrono::milliseconds(50);
 constexpr int CONFIG_ATTEMPTS = 10;
+
+// How often it is looked whether the request that waits for a load is still wanted
+constexpr auto CAMERA_WATCH_STEP = std::chrono::milliseconds(50);
 
 // The longest timeout a caller without privileges can ask for, if the config does not allow more
 constexpr double UNPRIVILEGED_MAX_TIMEOUT = 60;
@@ -368,7 +372,7 @@ void Authenticator::initialize_models(bool landmarks) {
 			if (use_damo_flir_) {
 				flir = std::async(std::launch::async, [this] { return std::make_unique<SpoofDetectorFlir>(openvino_device_); });
 			}
-			backend_ = create_openvino_backend(openvino_device_, landmarks);
+			backend_ = create_openvino_backend(openvino_device_, landmarks, first_model_loaded_);
 			if (spoof.valid()) {
 				spoof_detector_ = spoof.get();
 			}
@@ -390,7 +394,7 @@ void Authenticator::initialize_models(bool landmarks) {
 #endif
 	} else {
 		try {
-			backend_ = create_dlib_backend(use_cnn_);
+			backend_ = create_dlib_backend(use_cnn_, first_model_loaded_);
 		} catch (const ModelException& exc) {
 			log(LOG_ERR, exc.what());
 			log(LOG_ERR, S("DLIB data files have not been downloaded, please run the following commands:"));
@@ -445,8 +449,34 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	if (control.cancelled()) {
 		return Status::Cancelled;
 	}
+	std::optional<Args> parsed;
+	// Release the camera and close the popup, however this function is left
+	const ScopeExit cleanup_on_exit([this] { cleanup(); });
+	// Shows the popup and opens the camera on a thread of its own, once
+	const auto start_camera = [&] { open_camera(username, args, control.limit_timeout, parsed); };
+
 	// Whatever changed the config, howdy set or an editor, it counts from now on
-	if (!load_if_needed(control.config_changed)) {
+	bool loaded = false;
+	{
+		// A load takes its time and the camera does too: it is opened as soon as the first model is there,
+		// which says that the models can be loaded at all
+		std::optional<std::jthread> load_watch;
+		first_model_loaded_ = [&] {
+			try {
+				if (!control.cancelled() && !control.keepalive_expired() &&
+					has_encodings(username, {use_openvino_ ? OPENVINO_ENCODING_SIZE : DLIB_ENCODING_SIZE})) {
+					start_camera();
+					load_watch.emplace(watch_load(control));
+				}
+			} catch (const std::exception& exc) {
+				// The scan tries again after the load
+				log(LOG_WARNING, std::string("Opening the camera during the load failed: ") + exc.what());
+			}
+		};
+		const ScopeExit loading_done([this] { first_model_loaded_ = nullptr; });
+		loaded = load_if_needed(control.config_changed);
+	}
+	if (!loaded) {
 		return Status::NotInitialized;
 	}
 	// Loading takes its time: nobody may want the result any more
@@ -463,30 +493,16 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 		return Status::NoEnrolledFaces;
 	}
 
-	// Release the camera and close the popup, however this function is left
-	const ScopeExit cleanup_on_exit([this] { cleanup(); });
-
 	Status status = Status::Error;
 	models_used_ = false;
 	try {
-		const Args parsed = parse_args(args, control.limit_timeout);
-
 		if (similarity_detector_) {
 			similarity_detector_->init(similarity_detection_buffer_size_);
 		}
 
-		if (parsed.auth_popup) {
-			ui_uid_ = lookup_uid(username);
-			if (ui_uid_.has_value()) {
-				// popup_.show(*ui_uid_, S("Starting up..."));
-				popup_.show(*ui_uid_, S("Face authentication..."));
-			} else {
-				log(LOG_ERR, "Howdy authentication popup could not be created");
-			}
-		}
-
+		start_camera();
 		try {
-			video_capture_ = std::make_unique<VideoCapture>(config_);
+			video_capture_ = camera_.get();
 		} catch (const NoDeviceException& exc) {
 			log(LOG_ERR, exc.what());
 			return Status::NoDevice;
@@ -497,7 +513,7 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 			preload_until_ = {};
 		}
 
-		status = run(username, parsed, control);
+		status = run(username, *parsed, control);
 	} catch (const std::exception& exc) {
 		log(LOG_ERR, std::string("Howdy authentication failed with exception: ") + exc.what());
 		status = Status::Error;
@@ -509,6 +525,45 @@ Status Authenticator::authenticate(const std::string& username, const std::vecto
 	}
 
 	return status;
+}
+
+void Authenticator::open_camera(const std::string& username, const std::vector<std::string>& args, bool limit_timeout, std::optional<Args>& parsed) {
+	if (camera_.valid()) {
+		return;
+	}
+	parsed = parse_args(args, limit_timeout);
+	if (parsed->auth_popup) {
+		ui_uid_ = lookup_uid(username);
+		if (ui_uid_.has_value()) {
+			// popup_.show(*ui_uid_, S("Starting up..."));
+			popup_.show(*ui_uid_, S("Face authentication..."));
+		} else {
+			log(LOG_ERR, "Howdy authentication popup could not be created");
+		}
+	}
+	camera_ = std::async(std::launch::async, [this] {
+		auto capture = std::make_unique<VideoCapture>(config_);
+		log(LOG_INFO, "The camera is open");
+		return capture;
+	});
+}
+
+std::jthread Authenticator::watch_load(const RequestControl& control) {
+	return std::jthread([this, &control](const std::stop_token& stop) {
+		std::mutex mutex;
+		std::condition_variable_any stopped;
+		std::unique_lock<std::mutex> lock(mutex);
+		while (!stop.stop_requested()) {
+			// Ends at once when the load is over
+			stopped.wait_for(lock, stop, CAMERA_WATCH_STEP, [] { return false; });
+			const bool unwanted = control.cancelled() || control.keepalive_expired();
+			// Not while it is still being opened
+			if (!stop.stop_requested() && unwanted && camera_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+				release_camera();
+				return;
+			}
+		}
+	});
 }
 
 void Authenticator::reload_models() {
@@ -580,6 +635,18 @@ void Authenticator::cleanup() {
 	if (similarity_detector_) {
 		similarity_detector_->reset();
 	}
+	release_camera();
+}
+
+void Authenticator::release_camera() {
+	// It was opened while the models were loaded and the scan did not come to it
+	if (camera_.valid()) {
+		try {
+			video_capture_ = camera_.get();
+		} catch (const std::exception& exc) {
+			log(LOG_WARNING, std::string("Opening the camera failed: ") + exc.what());
+		}
+	}
 
 	// Release the camera if we opened one
 	if (video_capture_) {
@@ -589,6 +656,7 @@ void Authenticator::cleanup() {
 			log(LOG_WARNING, std::string("Releasing the camera failed: ") + exc.what());
 		}
 		video_capture_.reset();
+		log(LOG_INFO, "The camera is released");
 	}
 
 	// Close the auth ui if there is one
