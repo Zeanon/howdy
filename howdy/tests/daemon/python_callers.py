@@ -539,6 +539,43 @@ async def clients():
 
 asyncio.run(clients())
 
+def loaded_side_by_side():
+	"""(all models were loaded at the same time, the landmarks are used twice) of the
+	OpenVINO models"""
+	daemon = object.__new__(auth_module.HowdyAuthenticator)
+	# Only passes once all five are being loaded
+	together = threading.Barrier(5, timeout=10)
+
+	class Model:
+		def __init__(self, device):
+			together.wait()
+			self.landmarks = self
+
+	stand_in = types.SimpleNamespace(
+		_get_core=lambda: None,
+		FaceDetector=Model,
+		FaceEncoder=Model,
+		SpoofDetector=Model,
+		SpoofDetectorFlir=Model,
+		MicroMotionDetector=Model,
+	)
+	daemon.__dict__.update(
+		openvino_device="CPU",
+		use_anti_spoof=True,
+		use_damo_flir=True,
+		use_micromotion_detection=True,
+		config=types.SimpleNamespace(getboolean=lambda section, key: True),
+	)
+	daemon._load_openvino_models(stand_in)
+	return (
+		daemon.face_encoder is not daemon.face_detector,
+		daemon.pose_predictor is daemon.micromotion_detector,
+	)
+
+
+check("the OpenVINO models are loaded side by side", loaded_side_by_side(), (True, True))
+
+
 print("--- the Python daemon and the sleep of the computer")
 
 

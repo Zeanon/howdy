@@ -536,20 +536,7 @@ class HowdyAuthenticator:
 				from . import openvino_face # type: ignore
 
 				try:
-					self.face_encoder = openvino_face.FaceEncoder(device=self.openvino_device)
-					self.face_detector = openvino_face.FaceDetector(
-						device=self.openvino_device
-					)
-					if self.use_anti_spoof:
-						self.spoof_detector = openvino_face.SpoofDetector(device=self.openvino_device)
-					if self.use_damo_flir:
-						self.spoof_detector_flir = openvino_face.SpoofDetectorFlir(device=self.openvino_device)
-					if self.use_micromotion_detection:
-						self.micromotion_detector = openvino_face.MicroMotionDetector(device=self.openvino_device)
-					# The nod rubber stamp needs the landmarks, also without micromotion detection
-					if self.config.getboolean("rubberstamps", "enabled"):
-						landmarks = self.micromotion_detector or openvino_face.MicroMotionDetector(device=self.openvino_device)
-						self.pose_predictor = landmarks.landmarks
+					self._load_openvino_models(openvino_face)
 				except openvino_face.OpenVINOException as exc:
 					syslog.syslog(syslog.LOG_ERR, f"OpenVINO init failed: '{exc.message}'")
 					syslog.syslog(syslog.LOG_ERR, S("OpenVINO data files have not been downloaded, please run the following commands:"))
@@ -606,6 +593,40 @@ class HowdyAuthenticator:
 				from . import dlib_face # type: ignore
 				self.micromotion_detector = dlib_face.MicroMotionDetector()
 		# fmt: on
+
+	def _load_openvino_models(self, openvino_face):
+		"""Load the models side by side: reading and compiling each one takes its time,
+		and they do not depend on each other. A model that fails is the error of the
+		whole, the others are waited for all the same."""
+		# The context is made here, the threads must not each make their own
+		openvino_face._get_core()
+		# The nod rubber stamp needs the landmarks, also without micromotion detection
+		nod = self.config.getboolean("rubberstamps", "enabled")
+		wanted = {
+			"face_detector": openvino_face.FaceDetector,
+			"face_encoder": openvino_face.FaceEncoder,
+			"spoof_detector": openvino_face.SpoofDetector if self.use_anti_spoof else None,
+			"spoof_detector_flir": openvino_face.SpoofDetectorFlir if self.use_damo_flir else None,
+			"landmarks": openvino_face.MicroMotionDetector
+			if self.use_micromotion_detection or nod
+			else None,
+		}
+		with ThreadPoolExecutor(len(wanted), thread_name_prefix="howdy-load") as pool:
+			loads = {
+				name: pool.submit(model, device=self.openvino_device)
+				for name, model in wanted.items()
+				if model is not None
+			}
+			models = {"face_detector": loads.pop("face_detector").result()}
+			models.update((name, load.result()) for name, load in loads.items())
+
+		landmarks = models.pop("landmarks", None)
+		for name, model in models.items():
+			setattr(self, name, model)
+		if self.use_micromotion_detection:
+			self.micromotion_detector = landmarks
+		if nod:
+			self.pose_predictor = landmarks.landmarks
 
 	def _initialize_checks(self):
 		"""The checks without a model"""
